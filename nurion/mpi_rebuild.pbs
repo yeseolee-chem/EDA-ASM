@@ -1,0 +1,120 @@
+#!/bin/bash
+#PBS -V
+#PBS -N d1mpirb
+#PBS -q normal
+#PBS -l select=1:ncpus=68:mpiprocs=1:ompthreads=68
+#PBS -l walltime=02:00:00
+#PBS -A etc
+#PBS -j oe
+#PBS -o /scratch/e1977a01/d1_run/nurion/mpi_rebuild.log
+# =====================================================================
+# OpenMPI 4.1.8 재빌드. mpi_fix.pbs 가 되는 BTL 조합을 못 찾았을 때만 돌린다.
+#
+#   cd /scratch/e1977a01/d1_run && qsub nurion/mpi_rebuild.pbs
+#
+# 1차 빌드에서 내가 잘못 준 것 둘
+#   --without-cma  : CMA(process_vm_readv)는 리눅스 3.2+ 의 정상 고속 경로다.
+#                    이걸 끄면 vader 가 느린 copy-in-copy-out 으로 내려간다. 켠다.
+#   xpmem 미지정   : configure 가 시스템 xpmem 헤더를 집어 vader 를 xpmem 의존으로
+#                    빌드했고, 계산 노드에 런타임 .so 가 없어 열리지 않았다.
+#                    --without-xpmem 으로 끊는다.
+#
+# 새 접두사에 깐다. 끝나면 env.sh 와 config_run.yaml 의 mpi_root 를 여기로 돌린다.
+# =====================================================================
+set -uo pipefail
+RUN_DIR=/scratch/e1977a01/d1_run
+ENV_ROOT=/home01/e1977a01/d1_env
+SRC=$ENV_ROOT/src
+NEW=$ENV_ROOT/openmpi-4.1.8nx
+ORCA=/home01/e1977a01/orca_6_1_1_linux_x86-64_shared_openmpi418_avx2/orca
+say() { echo; echo "===== $* ($(date +%H:%M:%S)) ====="; }
+module load gcc/10.2.0 2>/dev/null || module load gcc/8.3.0 2>/dev/null
+echo "gcc $(gcc --version | head -1)   node $(uname -n)"
+
+say "1. 빌드 (--without-xpmem, CMA 켬)"
+if [ -x "$NEW/bin/mpirun" ]; then
+    echo "  이미 있음: $("$NEW/bin/mpirun" --version 2>&1 | head -1)"
+else
+    cd "$SRC" || exit 1
+    rm -rf ompi-nx && mkdir -p ompi-nx && cd ompi-nx || exit 1
+    "../openmpi-4.1.8/configure" --prefix="$NEW" \
+        --enable-shared --disable-static \
+        --disable-mpi-fortran --disable-oshmem \
+        --without-xpmem --without-knem \
+        --without-verbs --without-psm --without-psm2 --without-ofi --without-ucx \
+        > cfg.log 2>&1 || { echo "  configure 실패:"; tail -25 cfg.log; exit 1; }
+    grep -iE '^ *(xpmem|cma|knem)' cfg.log | sed 's/^/  cfg: /' | head
+    make -j 34 > make.log 2>&1 || { echo "  make 실패:"; tail -25 make.log; exit 1; }
+    make install > inst.log 2>&1 || { echo "  install 실패:"; tail -15 inst.log; exit 1; }
+    "$NEW/bin/mpirun" --version 2>&1 | head -1 | sed 's/^/  /'
+fi
+echo "  vader 의존:"
+ldd "$NEW/lib/openmpi/mca_btl_vader.so" 2>&1 | grep -iE 'xpmem|not found' | sed 's/^/    /' \
+  || echo "    xpmem 의존 없음 (원하던 상태)"
+
+say "2. ORCA 병렬 시험"
+export PATH="$NEW/bin:$PATH"
+export LD_LIBRARY_PATH="$NEW/lib:$(dirname "$ORCA"):${LD_LIBRARY_PATH:-}"
+export OMPI_MCA_pml=ob1 OMPI_MCA_coll_hcoll_enable=0
+export OMPI_MCA_rmaps_base_oversubscribe=1 OMPI_MCA_btl_base_warn_component_unused=0
+W=/scratch/e1977a01/d1_scratch/mpi_rebuild; rm -rf "$W"; mkdir -p "$W"; cd "$W" || exit 1
+printf '! HF STO-3G\n%%pal nprocs 4 end\n* xyz 0 1\n H 0 0 0\n H 0 0 0.74\n*\n' > h2.inp
+OK_BTL=""
+for btl in "self,vader,tcp" "self,tcp"; do
+    printf '  %-20s ' "$btl"
+    ( export OMPI_MCA_btl="$btl"; rm -rf h2.out h2.err h2_*.tmp
+      timeout 900 "$ORCA" h2.inp > h2.out 2> h2.err )
+    if grep -q 'ORCA TERMINATED NORMALLY' h2.out; then echo "성공"; [ -z "$OK_BTL" ] && OK_BTL="$btl"
+    else echo "실패  $(head -c 100 h2.err | tr '\n' ' ')"; fi
+done
+[ -n "$OK_BTL" ] || { echo; echo "여전히 안 된다. TS 단계를 1코어로 간다 (SP 는 영향 없다)."; \
+    echo "MPI_OK=0" > "$RUN_DIR/nurion/mpi_status.txt"; exit 0; }
+
+say "3. 가속 측정 (벤젠 B3LYP D3BJ def2-TZVP SP)"
+cat > benz.xyz <<'XYZ'
+12
+
+C   1.390000   0.000000  0.000000
+C   0.695000   1.203800  0.000000
+C  -0.695000   1.203800  0.000000
+C  -1.390000   0.000000  0.000000
+C  -0.695000  -1.203800  0.000000
+C   0.695000  -1.203800  0.000000
+H   2.480000   0.000000  0.000000
+H   1.240000   2.147800  0.000000
+H  -1.240000   2.147800  0.000000
+H  -2.480000   0.000000  0.000000
+H  -1.240000  -2.147800  0.000000
+H   1.240000  -2.147800  0.000000
+XYZ
+export OMPI_MCA_btl="$OK_BTL"
+hdr='! B3LYP D3BJ def2-TZVP TightSCF NoSym'
+run1() { local tag=$1 t0 t1; t0=$(date +%s); timeout 1800 "$ORCA" "$tag.inp" > "$tag.out" 2> "$tag.err"; t1=$(date +%s); echo $((t1-t0)); }
+{ echo "$hdr"; echo '%maxcore 3500'; echo '* xyzfile 0 1 benz.xyz'; } > s1.inp
+T1=$(run1 s1); echo "  직렬   : ${T1}s"
+for NP in 4 8; do
+    { echo "$hdr"; echo "%pal nprocs $NP end"; echo '%maxcore 3500'; echo '* xyzfile 0 1 benz.xyz'; } > "p$NP.inp"
+    TN=$(run1 "p$NP")
+    if grep -q 'ORCA TERMINATED NORMALLY' "p$NP.out" && [ "$TN" -gt 0 ]; then
+        printf '  %d코어 : %ss  가속 %.2fx  효율 %.0f%%\n' "$NP" "$TN" \
+          "$(awk -v a="$T1" -v b="$TN" 'BEGIN{print a/b}')" \
+          "$(awk -v a="$T1" -v b="$TN" -v n="$NP" 'BEGIN{print 100*a/b/n}')"
+    else printf '  %d코어 : 실패\n' "$NP"; fi
+done
+grep -h 'FINAL SINGLE POINT ENERGY' s1.out p4.out p8.out 2>/dev/null | sed 's/^/    /'
+
+say "4. mpi_root 를 새 빌드로 돌린다"
+python3 - "$RUN_DIR/config_run.yaml" "$NEW" <<'PY'
+import re, sys
+cfg, new = sys.argv[1], sys.argv[2]
+s = open(cfg).read()
+open(cfg, "w").write(re.sub(r"^mpi_root:.*$", f"mpi_root: {new}", s, flags=re.M))
+print("  config_run.yaml mpi_root:", new)
+PY
+sed -i "s|openmpi-4.1.8\b|openmpi-4.1.8nx|g" "$RUN_DIR/nurion/env.sh"
+grep -n 'MPI_ROOT\|openmpi' "$RUN_DIR/nurion/env.sh" | sed 's/^/  /'
+{ echo "OMPI_MCA_btl=$OK_BTL"; } > "$RUN_DIR/nurion/mpi_btl.txt"
+echo "MPI_OK=1" > "$RUN_DIR/nurion/mpi_status.txt"
+echo "  mpi_btl.txt: OMPI_MCA_btl=$OK_BTL   MPI_OK=1"
+echo
+echo "다음: qsub nurion/pilot.pbs"

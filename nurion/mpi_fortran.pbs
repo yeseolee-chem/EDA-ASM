@@ -1,0 +1,200 @@
+#!/bin/bash
+#PBS -V
+#PBS -N d1mpif
+#PBS -q normal
+#PBS -l select=1:ncpus=68:mpiprocs=1:ompthreads=68
+#PBS -l walltime=02:30:00
+#PBS -A etc
+#PBS -j oe
+#PBS -o /scratch/e1977a01/d1_run/nurion/mpi_fortran.log
+# =====================================================================
+# OpenMPI 4.1.8 을 Fortran 포함으로 다시 빌드하고, 파이프라인이 실제로 쓰는 계산으로 시험한다.
+#
+#   cd /scratch/e1977a01/d1_run && qsub nurion/mpi_fortran.pbs
+#
+# 왜 (2026-10-04, T* 5건 재실행이 80초 만에 전부 실패):
+#   autodE 의 Hessian 계산 (! Freq B3LYP RIJCOSX D3BJ def2-SVP def2/J CPCM(Water) + SMD,
+#   %pal nprocs 8) 이 SCF 에서 죽었다:
+#     *** An error occurred in MPI_Type_match_size … MPI_ERR_ARG
+#   MPI_Type_match_size 는 Fortran 표시가 붙은 자료형만 찾는다
+#   (ompi/mpi/c/type_match_size.c 51–68행). 1차 빌드를 --disable-mpi-fortran 으로 했으니
+#   찾을 것이 없다. mpi_solve 의 시험(용매 없는 단일점)은 이 경로를 지나지 않아 통과했다.
+#
+# 이번 빌드
+#   Fortran 켬 (gfortran, gcc/10.2.0) · op-avx 를 아예 빼고 빌드 (KNL 에서 SIGILL)
+#   --without-xpmem (vader 가 CMA 로 돌 수 있게) · 패브릭 없음 (단일 노드)
+#   새 접두사 openmpi-4.1.8f. 시험을 전부 통과할 때만 env.sh · config · mpi_btl 을 바꾼다.
+#
+# 시험 (실패하면 아무것도 바꾸지 않고 MPI_OK=0 을 남긴다)
+#   1. MPI_Type_match_size (REAL 4/8, INTEGER 4/8, COMPLEX 16) — 이번 오류를 직접 재현
+#   2. 큰 배열 리듀스 (op-avx 없이 SIGILL 이 없는지)
+#   3. ORCA, autodE 가 쓰는 그대로: SMD 용매 + Freq(Hessian), SMD + Opt — 4·8 코어
+#   4. 실제 반응물 (T00019 의 C4H9NOSi, 16원자) SMD 단일점으로 1/4/8 코어 시간
+# =====================================================================
+set -uo pipefail                       # -e 쓰지 않는다
+RUN_DIR=/scratch/e1977a01/d1_run
+ENV_ROOT=/home01/e1977a01/d1_env
+SRC=$ENV_ROOT/src
+NEW=$ENV_ROOT/openmpi-4.1.8f
+ORCA=/home01/e1977a01/orca_6_1_1_linux_x86-64_shared_openmpi418_avx2/orca
+ORCA_DIR=$(dirname "$ORCA")
+MOL=/scratch/e1977a01/d1_scratch/jobs/T00019/ts/T00019/reactants_and_products/r1_C4H9NOSi_optimised_orca.xyz
+W=/scratch/e1977a01/d1_scratch/mpi_fortran; rm -rf "$W"; mkdir -p "$W"; cd "$W" || exit 1
+say() { echo; echo "===== $* ($(date +%H:%M:%S)) ====="; }
+FAIL=0
+module load gcc/10.2.0 2>/dev/null || module load gcc/8.3.0 2>/dev/null
+echo "node $(uname -n)   gcc $(gcc -dumpversion)   gfortran $(gfortran -dumpversion 2>/dev/null || echo 없음)"
+command -v gfortran >/dev/null || { echo "gfortran 이 없다. 빌드할 수 없다."; echo "MPI_OK=0" > "$RUN_DIR/nurion/mpi_status.txt"; exit 1; }
+
+say "0. 빌드"
+if [ -x "$NEW/bin/mpirun" ] && "$NEW/bin/ompi_info" 2>/dev/null | grep -q 'Fort mpif.h: yes'; then
+    echo "  이미 있음"
+else
+    rm -rf "$SRC/fsrc" "$NEW"; mkdir -p "$SRC/fsrc"
+    tar -xjf "$SRC/openmpi-4.1.8.tar.bz2" -C "$SRC/fsrc" || { echo "  압축 풀기 실패"; exit 1; }
+    cd "$SRC/fsrc/openmpi-4.1.8" || exit 1
+    ./configure --prefix="$NEW" CC=gcc CXX=g++ FC=gfortran \
+        --enable-shared --disable-static --disable-oshmem \
+        --without-xpmem --without-knem --enable-mca-no-build=op-avx \
+        --without-verbs --without-psm --without-psm2 --without-ofi --without-ucx \
+        > cfg.log 2>&1 || { echo "  configure 실패:"; tail -20 cfg.log; echo "MPI_OK=0" > "$RUN_DIR/nurion/mpi_status.txt"; exit 1; }
+    make -j 34 > make.log 2>&1 || { echo "  make 실패:"; tail -20 make.log; echo "MPI_OK=0" > "$RUN_DIR/nurion/mpi_status.txt"; exit 1; }
+    make install > inst.log 2>&1 || { echo "  install 실패:"; tail -10 inst.log; echo "MPI_OK=0" > "$RUN_DIR/nurion/mpi_status.txt"; exit 1; }
+    cd "$W" || exit 1
+fi
+"$NEW/bin/ompi_info" 2>/dev/null | grep -E 'Open MPI:|Fort mpif.h|Fort real8 size|Fort integer4 size' | sed 's/^ */  /'
+echo "  op/avx: $(ls "$NEW/lib/openmpi/mca_op_avx.so" 2>/dev/null || echo '빠짐 (원하던 상태)')"
+echo "  vader 의 xpmem 의존: $(ldd "$NEW/lib/openmpi/mca_btl_vader.so" 2>&1 | grep -c xpmem) (0 이어야 한다)"
+
+# 이 잡 안에서는 새 빌드만 쓴다 (옛 빌드와 섞이면 mpirun 과 libmpi 가 어긋난다)
+export PATH="$NEW/bin:$ORCA_DIR:$PATH"
+export LD_LIBRARY_PATH="$NEW/lib:$ORCA_DIR:${LD_LIBRARY_PATH:-}"
+export OMPI_MCA_pml=ob1 OMPI_MCA_coll_hcoll_enable=0
+export OMPI_MCA_rmaps_base_oversubscribe=1 OMPI_MCA_btl_base_warn_component_unused=0
+unset OMPI_MCA_op
+ulimit -s unlimited 2>/dev/null || true
+export OMP_NUM_THREADS=1
+
+say "1. MPI_Type_match_size — 이번 오류를 직접"
+cat > tms.c <<'C'
+#include <mpi.h>
+#include <stdio.h>
+int main(int argc, char **argv) {
+    int r, bad = 0; MPI_Datatype t;
+    struct { int cls, size; const char *name; } q[] = {
+        {MPI_TYPECLASS_REAL, 4, "REAL 4"}, {MPI_TYPECLASS_REAL, 8, "REAL 8"},
+        {MPI_TYPECLASS_INTEGER, 4, "INTEGER 4"}, {MPI_TYPECLASS_INTEGER, 8, "INTEGER 8"},
+        {MPI_TYPECLASS_COMPLEX, 16, "COMPLEX 16"} };
+    MPI_Init(&argc, &argv);
+    MPI_Comm_set_errhandler(MPI_COMM_WORLD, MPI_ERRORS_RETURN);
+    MPI_Comm_rank(MPI_COMM_WORLD, &r);
+    for (int i = 0; i < 5; i++) {
+        int rc = MPI_Type_match_size(q[i].cls, q[i].size, &t);
+        if (r == 0) printf("  %-11s %s\n", q[i].name, rc == MPI_SUCCESS ? "ok" : "MPI_ERR (Fortran 자료형 없음)");
+        bad += (rc != MPI_SUCCESS);
+    }
+    MPI_Finalize();
+    return bad ? 1 : 0;
+}
+C
+mpicc -std=c99 tms.c -o tms 2> mpicc.err || { echo "  mpicc 실패"; tail -5 mpicc.err; }
+OMPI_MCA_btl=self,tcp timeout 120 mpirun -np 2 ./tms > tms.txt 2> tms.err; RC=$?
+cat tms.txt; [ $RC -eq 0 ] && echo "  → 통과" || { echo "  → 실패"; FAIL=$((FAIL+1)); head -5 tms.err; }
+
+say "2. 큰 배열 리듀스 (op-avx 없이)"
+cat > red.c <<'C'
+#include <mpi.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#define N 100000
+int main(int argc, char **argv) {
+    int r; MPI_Init(&argc, &argv); MPI_Comm_rank(MPI_COMM_WORLD, &r);
+    double *d = malloc(N*8), *dr = malloc(N*8); int64_t *l = malloc(N*8), *lr = malloc(N*8);
+    int16_t *s = malloc(N*2), *sr = malloc(N*2); int8_t *b = malloc(N), *br = malloc(N);
+    for (int k = 0; k < N; k++) { d[k] = l[k] = r + 1; s[k] = b[k] = 1; }
+    MPI_Allreduce(d, dr, N, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+    MPI_Allreduce(l, lr, N, MPI_INT64_T, MPI_SUM, MPI_COMM_WORLD);
+    MPI_Allreduce(s, sr, N, MPI_INT16_T, MPI_SUM, MPI_COMM_WORLD);
+    MPI_Allreduce(b, br, N, MPI_INT8_T, MPI_MAX, MPI_COMM_WORLD);
+    if (r == 0) printf("  double/int64/int16/int8 리듀스 ok (합 %.0f, 기대 10)\n", dr[0]);
+    MPI_Finalize(); return 0;
+}
+C
+mpicc -std=c99 -O2 red.c -o red 2>/dev/null
+OMPI_MCA_btl=self,tcp timeout 120 mpirun -np 4 ./red > red.txt 2> red.err; RC=$?
+cat red.txt; [ $RC -eq 0 ] && echo "  → 통과" || { echo "  → 실패"; FAIL=$((FAIL+1)); grep -m2 -i 'signal\|illegal' red.err; }
+
+# ── ORCA: autodE 가 실제로 쓰는 머리줄 ───────────────────────────────
+HDR_FREQ='! Freq B3LYP RIJCOSX D3BJ def2-SVP def2/J  CPCM(Water)'
+HDR_OPT='! Opt B3LYP RIJCOSX D3BJ def2-SVP def2/J  CPCM(Water)'
+HDR_SP='! SP B3LYP RIJCOSX D3BJ def2-SVP def2/J  CPCM(Water)'
+SMD=$'%cpcm\nsmd true\nSMDsolvent "water"\nend'
+mkinp() {   # mkinp <파일> <머리줄> <코어> <xyz 블록>
+    { echo "$2"; echo "$SMD"; echo '%scf maxiter 250 end'; echo '%maxcore 3000'
+      [ "$3" -gt 1 ] && printf '%%pal nprocs %s\nend\n' "$3"
+      echo '*xyz 0 1'; echo "$4"; echo '*'; } > "$1"
+}
+WATER=$' O 0.000000 0.000000 0.117300\n H 0.000000 0.757200 -0.469200\n H 0.000000 -0.757200 -0.469200'
+orun() {    # orun <태그> → 성공이면 0, 걸린 초를 출력
+    local t0 t1; t0=$(date +%s)
+    timeout 3600 "$ORCA" "$1.inp" > "$1.out" 2> "$1.err"; t1=$(date +%s)
+    echo $((t1 - t0)); grep -q 'ORCA TERMINATED NORMALLY' "$1.out"
+}
+
+say "3. ORCA — SMD + Freq / Opt (autodE 머리줄 그대로)"
+BTL_OK=""
+for btl in "self,vader,tcp" "self,tcp"; do
+    export OMPI_MCA_btl="$btl"
+    ok=1
+    for np in 4 8; do
+        mkinp "f_${btl//,/_}_$np.inp" "$HDR_FREQ" "$np" "$WATER"
+        printf '  btl=%-15s Freq+SMD  %d코어  ' "$btl" "$np"
+        s=$(orun "f_${btl//,/_}_$np") && echo "성공 (${s}s)" || { echo "실패"; ok=0
+            grep -m3 -iE 'error|MPI_ERR|signal' "f_${btl//,/_}_$np.err" | sed 's/^/      /'; }
+    done
+    mkinp "o_${btl//,/_}.inp" "$HDR_OPT" 4 "$WATER"
+    printf '  btl=%-15s Opt+SMD   4코어  ' "$btl"
+    s=$(orun "o_${btl//,/_}") && echo "성공 (${s}s)" || { echo "실패"; ok=0
+        grep -m3 -iE 'error|MPI_ERR|signal' "o_${btl//,/_}.err" | sed 's/^/      /'; }
+    if [ $ok = 1 ]; then BTL_OK="$btl"; break; fi
+done
+[ -n "$BTL_OK" ] && echo "  → 통과: btl=$BTL_OK" || { echo "  → 실패"; FAIL=$((FAIL+1)); }
+
+if [ -n "$BTL_OK" ] && [ -f "$MOL" ]; then
+    say "4. 실제 반응물 (C4H9NOSi, 16원자) SMD 단일점 — 1/4/8 코어"
+    export OMPI_MCA_btl="$BTL_OK"
+    XYZ=$(tail -n +3 "$MOL")
+    for np in 8 4 1; do mkinp "m$np.inp" "$HDR_SP" "$np" "$XYZ"; done
+    declare -A T
+    for np in 8 4 1; do
+        T[$np]=$(orun "m$np"); rc=$?
+        printf '  %d코어 : %5ss  %s\n' "$np" "${T[$np]}" "$([ $rc -eq 0 ] && echo OK || echo 실패)"
+        [ $rc -eq 0 ] || FAIL=$((FAIL+1))
+    done
+    for np in 4 8; do
+        awk -v a="${T[1]}" -v b="${T[$np]}" -v n="$np" 'BEGIN{ if (b>0) printf "  %d코어 가속 %.2fx  효율 %.0f%%\n", n, a/b, 100*a/b/n }'
+    done
+    echo "  에너지 일치:"; grep -h 'FINAL SINGLE POINT ENERGY' m1.out m4.out m8.out | sed 's/^/    /'
+fi
+
+say "결론"
+if [ "$FAIL" -eq 0 ] && [ -n "$BTL_OK" ]; then
+    python3 - "$RUN_DIR/config_run.yaml" "$NEW" <<'PY'
+import re, sys
+cfg, new = sys.argv[1], sys.argv[2]
+s = open(cfg).read()
+open(cfg, "w").write(re.sub(r"^mpi_root:.*$", f"mpi_root: {new}", s, flags=re.M))
+print("  config_run.yaml mpi_root →", new)
+PY
+    # env.sh 의 옛 접두사를 새 것으로 (ORCA 폴더 이름의 openmpi418 은 건드리지 않는다)
+    sed -i 's|/openmpi-4\.1\.8\(nx\)\?/|/openmpi-4.1.8f/|g; s|/openmpi-4\.1\.8\(nx\)\?$|/openmpi-4.1.8f|; s|/openmpi-4\.1\.8\(nx\)\?:|/openmpi-4.1.8f:|g' "$RUN_DIR/nurion/env.sh"
+    grep -n 'openmpi' "$RUN_DIR/nurion/env.sh" | sed 's/^/  env.sh: /'
+    echo "OMPI_MCA_btl=$BTL_OK" > "$RUN_DIR/nurion/mpi_btl.txt"
+    echo "MPI_OK=1" > "$RUN_DIR/nurion/mpi_status.txt"
+    echo "  MPI_OK=1, mpi_btl.txt: OMPI_MCA_btl=$BTL_OK  (op-avx 는 빌드에서 뺐으므로 op 설정 불필요)"
+else
+    echo "MPI_OK=0" > "$RUN_DIR/nurion/mpi_status.txt"
+    echo "  실패 $FAIL 건. 아무것도 바꾸지 않았다. MPI_OK=0 — 파이프라인은 1코어로 돈다."
+fi
+echo "작업 폴더: $W"

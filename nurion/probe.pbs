@@ -1,0 +1,82 @@
+#!/bin/bash
+#PBS -V
+#PBS -N d1probe
+#PBS -q normal
+#PBS -l select=1:ncpus=68:mpiprocs=1:ompthreads=68
+#PBS -l walltime=00:20:00
+#PBS -A etc
+#PBS -j oe
+#PBS -o /scratch/e1977a01/d1_run/nurion/probe.log
+# =====================================================================
+# D1 을 누리온에서 돌릴 수 있는지 5분 안에 판정한다. 계산은 하지 않는다.
+#
+#   cd /scratch/e1977a01/d1_run && qsub nurion/probe.pbs
+#   (끝나면)  cat nurion/probe.log
+#
+# 확인하는 것
+#   1. 계산 노드의 python / gcc / 모듈 (autodE 1.4.5 를 빌드할 수 있는가)
+#   2. rdkit, networkx 가 있는가 (없으면 설치 경로를 정해야 한다)
+#   3. ORCA 6.1.1 과 MPI — 병렬이 되는가 (b3lyp 캠페인에서는 OpenMPI 4.x 부재로 직렬만 됐다)
+#   4. xtb 가 있는가 (autodE 의 저수준 엔진. 없으면 받아야 한다)
+#   5. 계산 노드에서 바깥 인터넷이 되는가 (pip, git 가능 여부)
+#   6. 계산 노드에서 qsub 이 되는가 (이어 가기 방식 결정)
+# =====================================================================
+cd "$PBS_O_WORKDIR" 2>/dev/null || cd /scratch/e1977a01/d1_run
+ORCA=/home01/e1977a01/orca_6_1_1_linux_x86-64_shared_openmpi418_avx2/orca
+echo "===== $(date -Is)  node $(uname -n) ====="
+echo "코어: $(nproc --all)   메모리: $(awk '/MemTotal/{printf "%.0f GB", $2/1048576}' /proc/meminfo)"
+
+echo; echo "--- 1. python"
+for p in python3 python3.10 python3.9 python3.8; do
+    command -v $p >/dev/null && echo "  $p -> $($p -V 2>&1)"
+done
+echo "  gcc: $(gcc --version 2>/dev/null | head -1 || echo 없음)"
+echo "  g++: $(g++ --version 2>/dev/null | head -1 || echo 없음)"
+
+echo; echo "--- 2. 파이썬 패키지 (기본 python3 기준)"
+python3 - <<'PY' 2>&1 | sed 's/^/  /'
+import importlib
+for m in ("rdkit", "networkx", "numpy", "scipy", "pandas", "yaml", "Cython"):
+    try:
+        mod = importlib.import_module(m)
+        print(f"{m:10s} {getattr(mod, '__version__', 'ok')}")
+    except Exception as e:
+        print(f"{m:10s} 없음")
+PY
+
+echo; echo "--- 3. 모듈 시스템"
+command -v module >/dev/null 2>&1 && { module avail 2>&1 | head -40; } || echo "  module 명령 없음"
+
+echo; echo "--- 4. ORCA"
+ls -l "$ORCA" 2>&1 | sed 's/^/  /'
+echo "  --- ORCA 직렬 1점 계산 ---"
+T=$(mktemp -d); cd "$T"
+printf '! HF STO-3G\n* xyz 0 1\n H 0 0 0\n H 0 0 0.74\n*\n' > t.inp
+timeout 300 "$ORCA" t.inp > t.out 2>t.err
+grep -c 'ORCA TERMINATED NORMALLY' t.out | sed 's/^/  직렬 정상종료: /'
+grep -m1 'Program Version' t.out | sed 's/^/  /'
+echo "  --- ORCA 병렬(nprocs 4) 시도 ---"
+printf '! HF STO-3G\n%%pal nprocs 4 end\n* xyz 0 1\n H 0 0 0\n H 0 0 0.74\n*\n' > p.inp
+timeout 300 "$ORCA" p.inp > p.out 2>p.err
+grep -c 'ORCA TERMINATED NORMALLY' p.out | sed 's/^/  병렬 정상종료: /'
+head -5 p.err 2>/dev/null | sed 's/^/  stderr: /'
+cd - >/dev/null; rm -rf "$T"
+
+echo; echo "--- 5. xtb"
+command -v xtb >/dev/null && xtb --version 2>&1 | head -3 | sed 's/^/  /' || echo "  xtb 없음 (autodE 저수준 엔진 — 반드시 필요)"
+ls /home01/e1977a01/xtb* /scratch/e1977a01/xtb* 2>/dev/null | sed 's/^/  /'
+
+echo; echo "--- 6. 계산 노드 네트워크"
+timeout 10 bash -c '</dev/tcp/github.com/443' 2>/dev/null && echo "  github:443 열림" || echo "  github:443 막힘 (다운로드는 컨테이너에서 받아 /scratch 로)"
+timeout 10 bash -c '</dev/tcp/pypi.org/443' 2>/dev/null && echo "  pypi:443 열림" || echo "  pypi:443 막힘"
+
+echo; echo "--- 7. 계산 노드에서 qsub"
+command -v qsub >/dev/null && echo "  qsub 있음" || echo "  qsub 없음 (이어 가기는 dependency 방식으로)"
+
+echo; echo "--- 8. D0 대조 자료 (스펙 §4.5)"
+P=/scratch/e1977a01/b3lyp_eda_bundle/raw/dipolar_cycloaddition/extracted/full_dataset_profiles
+for d in 20 105; do
+    echo "  $d: $(ls $P/$d 2>/dev/null | tr '\n' ' ')"
+done
+echo "  (p*.xyz 가 없으면 raw_download/full_dataset_profiles.tar.gz 에서 꺼내야 한다)"
+echo; echo "===== 끝 $(date -Is) ====="

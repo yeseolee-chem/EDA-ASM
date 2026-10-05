@@ -1,0 +1,103 @@
+# D1 run — config (SPEC_D1_RUN §4.3). Method and gate blocks are FROZEN: they are copied verbatim from
+# D1_build/validation/config_val.yaml (the pre-registered, validated settings; commit 85214ce) and define
+# parity with the D0 labels (labels_all.json). Only the "host" block and the "run" block may be edited.
+
+# ---------------------------------------------------------------- host (EDIT for this server)
+repo_root: /home01/e1977a01/d1_env/EDA-ASM
+scratch: /scratch/e1977a01/d1_scratch
+conda_sh: null
+conda_env: null
+venv: /home01/e1977a01/d1_env/venv
+orca_bin: /home01/e1977a01/orca_6_1_1_linux_x86-64_shared_openmpi418_avx2/orca
+xtb_bin: /home01/e1977a01/d1_env/xtb-6.7.1/bin/xtb
+mpi_root: /home01/e1977a01/d1_env/openmpi-4.1.8f
+g16_bin: null                                      # stays null: the TS engine is ORCA (validated); changing it is a user decision
+cpus_per_task: 8
+maxcore_mb: 3000                                   # autodE %maxcore per core (TS stage); SPs keep 3500 (frozen below)
+
+# ---------------------------------------------------------------- D0 references (read-only; only the two control reactions are needed)
+labels_all: labels_all.json                        # relative to repo_root
+d0_profiles: /scratch/e1977a01/d1_run/d0_profiles     # D0 대조 2행(20, 105)만 복사해 둠
+d0_csv: null                                       # full_dataset.csv            (only for the optional D0-wide S0 steps)
+d0_inputs_standalone: null                         # UBAI-only D0 input files    (only for the optional byte-parity step)
+d0_inputs_eda_smd: null
+
+# ---------------------------------------------------------------- method (FROZEN)
+ts_stage:
+  engine: orca
+  functional: B3LYP
+  dispersion: D3BJ
+  opt_basis: def2-SVP
+  sp_basis: def2-TZVP
+  solvent: water
+  solvation: smd
+  temp_K: 298.15
+  hmethod_conformers: false
+  free_energy: true
+  orca_optts_block: "\n%geom\nCalc_Hess true\nRecalc_Hess 30\nTrust -0.1\nMaxIter 100\nend"
+  g16_ts: "Opt=(TS, CalcFC, NoEigenTest, MaxCycles=100, MaxStep=10, NoTrustUpdate, RecalcFC=30)"
+  g16_iop: "IOp(2/9=2000)"
+  g16_disp: "EmpiricalDispersion=GD3BJ"
+
+sp_stage:
+  eda_level: "B3LYP D3BJ def2-TZVP SMD(water) NoSym TightSCF"
+  frag_level: "B3LYP D3BJ def2-TZVP CPCM(water) NoSym TightSCF"
+  frag_solv_block: "%cpcm\n  smd true\n  smdsolvent \"water\"\nend\n\n"
+  maxcore_mb: 3500
+  eda_nprocs: 8                 # SPEC_D1_FIX1 §4 (user decision 2026-10-05): the only change allowed in the frozen blocks
+  covalent_factor: 1.25
+
+# ---------------------------------------------------------------- gates (FROZEN)
+gates:
+  identity_tol: 1.0e-6          # G1  |d1 + d2 + eint_spe - barrier|
+  bond_ref_tol: 0.02            #     |E(AB) - E(eda_frag1) - E(eda_frag2) - Bond Energy|
+  closure_tol: 0.11             # G2  |sum6ch - Bond|   and   G3  |d1 + d2 + sum6ch + bsse_shift - barrier|
+  enuc_tol_eh: 1.0e-6
+  min_imag_cm: -40
+  extra_imag_tol_cm: -50
+  forming_max_A: 3.0
+  forming_min_A: 1.6
+  no_bond_A: 3.3
+  mode_share_min: 0.5
+  d_min_kcal: -0.5
+  control_barrier_tol: 1.0
+  control_channel_tol: 1.0
+  control_dform_tol_A: 0.05
+
+report:
+  ref_corrected_autode: true
+  copy_geometries: true
+
+seed: 20261003
+
+# ---------------------------------------------------------------- run (executor settings; not criteria)
+run:
+  worker_safety_h: 2            # a worker stops claiming when less than this is left of its wall time
+                                # (generation model, user decision 2026-10-05: rows cut at the wall time resume next generation)
+  n_workers: 10                 # unused in the generation model — main_submit.sh cycle sizes each generation from the remaining rows
+  retry_infra_once: true        # SPEC §9.3
+  replay_tol_kcal: 0.1          # pilot P2: D0_replay vs labels_all, 9 targets
+  same_ts: {rmsd_A: 0.10, dform_A: 0.02}
+  nc: 8                         # cores per reaction = cpus_per_task (SPEC_D1_FIX1 §2: worker and run_task refuse to run otherwise)
+  bands:                        # reactions per node by molecule size (heavy atoms), 8 cores each. Same MPI ranks per node as the
+    - {min: 0,  max: 14, slots: 8}    # earlier 4-core plan (64/64/48/32 ranks): node memory is set by the ORCA Hessian
+    - {min: 15, max: 19, slots: 8}    # (SCFRESP 745 MB/rank at 347 bf, ~nbf^2.4; ~82 GB usable per node). EDA is small:
+    - {min: 20, max: 24, slots: 6}    # pilot EDA peak 242 MB (1 process, 672 bf); 8-process peak is measured in FIX1 §4.2.
+    - {min: 25, max: 99, slots: 4}
+  local_trees: [ts, sp]         # stages whose working tree lives in node memory ($TMPDIR is tmpfs, 84.7 GB — nodelocal_probe
+                                # 2026-10-05); /scratch keeps one checkpoint tar per stage, refreshed every 10 min
+  row_growth_files: 70          # /scratch files one in-flight reaction may hold with local trees (measured 2026-10-05:
+                                # TS stage ~20, SP stage ~60 = top 19 + ref 33 + dirs/tars/links/queue ~8; ~130 only for the
+                                # minutes between SP end and pack). Without local trees it is ~1,300 — run_task.sh refuses to
+                                # run (exit 3) rather than fall back to /scratch trees when local_trees is set.
+  quota_files_frac: 0.85        # new claims stop when files used + in-flight growth would pass this share of the limit
+  interim_stop_kills: false     # §9.4 as written: an interim STOP only stops new claims (running calculations finish); true would also write STOP_NOW
+  long_pool:                    # long queue (120 h, 30 jobs per user): largest rows + parked rows, outside the 48 h generations.
+    enabled: false              # decide after the canary's C6 (are 25-30 heavy-atom rows longer than 48 h?)
+    jobs: 30
+    slots: 8
+    walltime_h: 120
+  tasks_file: tasks_m1.csv      # SPEC_D1_FIX1 §8: stage 1 only (bundle tasks.csv is not edited); priorities 0-3 per §9
+  max_priority_start: 1         # §9: priority 2-3 (carbonyl ylides) wait for the hold rule ($Q/max_priority)
+  ledger_dir: /home01/e1977a01/d1_ledger            # harvest ledger (not purged): what is finished, where it went
+  outbox_dir: /scratch/e1977a01/d1_scratch/outbox   # bundles of finished rows for the user to move off the server

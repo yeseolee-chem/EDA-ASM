@@ -1,0 +1,97 @@
+
+===== 0. 컨테이너가 미리 해 둔 것 확인 (01:07:42) =====
+  [OK]   autodE 소스 (tag v1.4.5)
+  [OK]   EDA-ASM 저장소
+  [OK]   xtb 바이너리
+  [OK]   OpenMPI 4.1.8 압축
+  [OK]   D0 좌표 20
+  [OK]   D0 좌표 105
+  [OK]   venv (1차에서 만듦)
+gcc: gcc (GCC) 10.2.0
+python: Python 3.9.5
+
+===== 1. OpenMPI 4.1.8 빌드 (ORCA 가 libmpi.so.40 을 찾는다) (01:07:42) =====
+  mpirun (Open MPI) 4.1.8
+
+===== 2. ORCA 병렬 재판정 (01:43:29) =====
+  >>> 아직 실패. stderr:
+      [node0788:25073] mca_base_component_repository_open: unable to open mca_btl_vader: libxpmem.so.0: cannot open shared object file: No such file or directory (ignored)
+      [node0788:25075] mca_base_component_repository_open: unable to open mca_btl_vader: libxpmem.so.0: cannot open shared object file: No such file or directory (ignored)
+      [node0788:25076] mca_base_component_repository_open: unable to open mca_btl_vader: libxpmem.so.0: cannot open shared object file: No such file or directory (ignored)
+      [node0788:25074] mca_base_component_repository_open: unable to open mca_btl_vader: libxpmem.so.0: cannot open shared object file: No such file or directory (ignored)
+      --------------------------------------------------------------------------
+      A requested component was not found, or was unable to be opened.  This
+      means that this component is either not installed or is unable to be
+      used on your system (e.g., sometimes this means that shared libraries
+      that the component requires are unable to be found/loaded).  Note that
+      Open MPI stopped checking at the first component that it did not find.
+      
+      Host:      node0788
+      (SP 단계는 ORCA 를 직렬 5개 동시로 돌리므로 MPI 와 무관하다 — pilot_env.sh run_sp.
+       MPI 가 안 되면 TS 단계만 n_cores=1 로 느려진다.)
+
+===== 3. 파이썬 패키지 — 휠만, 하나씩 (01:43:34) =====
+  pip 26.0.1
+  numpy<2.1    OK
+  scipy        OK
+  networkx     OK
+  pyyaml       OK
+  cython       OK
+  rdkit        OK
+  pandas       OK
+  numpy      2.0.2
+  scipy      1.13.1
+  networkx   3.2.1
+  yaml       6.0.3
+  Cython     3.3.0
+  rdkit      2024.03.2
+  pandas     2.3.2
+
+===== 4. autodE 1.4.5 설치 (받아 둔 소스에서 빌드) (01:47:00) =====
+  commit e7e71b33d865…  소스: /home01/e1977a01/d1_env/autodE
+  autodE 1.4.5
+  확장 cconf_gen OK
+  확장 ade_dihedrals OK
+  확장 ade_rb_opt OK
+
+===== 5. Si 원소 표 추가 (스펙 §4.4) (01:49:28) =====
+  Si 추가: /home01/e1977a01/d1_env/EDA-ASM/analysis/espley_xtb_repro/fragmenter.py
+  Si 추가: /home01/e1977a01/d1_env/EDA-ASM/analysis/b3lyp_full/build_strategy/graph/fragmenter.py
+  Si 추가: /home01/e1977a01/d1_env/EDA-ASM/label_true/scripts/_common.py
+    46:       "Cl": 1.02, "Br": 1.20, "Si": 1.11, "S": 1.05, "I": 1.39}          # Cordero et al. 2008
+    47:Z = {"H": 1, "C": 6, "N": 7, "O": 8, "F": 9, "Cl": 17, "Br": 35, "Si": 14, "S": 16, "I": 53}
+
+===== 6. config_run.yaml 의 mpi_root 와 nurion/env.sh (01:49:29) =====
+  mpi_root: /home01/e1977a01/d1_env/openmpi-4.1.8
+  썼다: /scratch/e1977a01/d1_run/nurion/env.sh
+
+===== 7. 검증 (01:49:30) =====
+  [OK]   mpirun
+  [OK]   libmpi.so.40
+  [OK]   autodE 1.4.5
+  [OK]   rdkit
+  [OK]   networkx
+  [OK]   pyyaml
+  [OK]   xtb
+  [OK]   ORCA
+  [OK]   저장소 pilot_env.sh
+  [OK]   저장소 run_ts.py
+  [OK]   저장소 make_reference.py
+  [OK]   저장소 build_sp_inputs.py
+  [OK]   저장소 assemble.py
+  [OK]   Si 원소 표
+  [OK]   env.sh 로 python
+  [OK]   env.sh 로 xtb
+  [OK]   env.sh 로 mpirun
+
+===== 8. 단위 테스트 (QM 없음) (01:49:48) =====
+  [OK] 비동시 플래그
+
+모두 통과
+  매니페스트 검산 OK
+  groups 40  own match 94  mirror match 94  sibling comparisons 150  failures 0
+
+===== 결과 (01:52:32) =====
+실패 0 건.  MPI_OK=0
+다음: qsub nurion/pilot.pbs
+  (MPI_OK=0 이므로 pilot 은 12건×1코어로 돈다. TS 단계가 느리다.)

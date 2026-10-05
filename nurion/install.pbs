@@ -1,0 +1,229 @@
+#!/bin/bash
+#PBS -V
+#PBS -N d1inst
+#PBS -q normal
+#PBS -l select=1:ncpus=68:mpiprocs=1:ompthreads=68
+#PBS -l walltime=04:00:00
+#PBS -A etc
+#PBS -j oe
+#PBS -o /scratch/e1977a01/d1_run/nurion/install.log
+# =====================================================================
+# D1 실행 환경을 계산 노드에서 만든다. probe 결과 기준:
+#   - 계산 노드에서 github:443, pypi:443 열림 → 여기서 직접 받는다
+#   - 기본 python 3.6.8, 과학 패키지 없음 → module python/3.9.5 + venv
+#   - gcc 4.8.5 는 낡음 → module gcc/10.2.0 (autodE 확장 빌드용)
+#   - ORCA 병렬은 mpirun 부재로 실패 → module openmpi/3.1.0 으로 되는지 판정
+#
+#   cd /scratch/e1977a01/d1_run && qsub nurion/install.pbs
+#   (끝나면) cat nurion/install.log
+#
+# 설치 위치는 /home01 (scratch 는 15일 미접근 삭제). 약 5 GB.
+# 이미 설치된 것은 건너뛴다 (멱등).
+# =====================================================================
+set -uo pipefail
+RUN_DIR=/scratch/e1977a01/d1_run
+ENV_ROOT=/home01/e1977a01/d1_env
+REPO=$ENV_ROOT/EDA-ASM
+VENV=$ENV_ROOT/venv
+XTB_DIR=$ENV_ROOT/xtb-6.7.1
+ORCA=/home01/e1977a01/orca_6_1_1_linux_x86-64_shared_openmpi418_avx2/orca
+PROFILES=/scratch/e1977a01/b3lyp_eda_bundle/raw/dipolar_cycloaddition/extracted/full_dataset_profiles
+TARBALL=/scratch/e1977a01/b3lyp_eda_bundle/raw_download/full_dataset_profiles.tar.gz
+mkdir -p "$ENV_ROOT" "$RUN_DIR/nurion"
+cd "$ENV_ROOT" || exit 1
+say() { echo; echo "===== $* ($(date +%H:%M:%S)) ====="; }
+FAIL=0
+need() { if eval "$2"; then echo "  [OK]   $1"; else echo "  [FAIL] $1"; FAIL=$((FAIL+1)); fi; }
+
+say "0. ORCA 병렬 판정 — openmpi/3.1.0 으로 되는가"
+# module purge 는 하지 않는다 (craype 등 기본 환경까지 내려 ORCA 실행이 깨질 수 있다).
+# openmpi 는 컴파일러 모듈에 얹히는 경우가 많아 gcc 를 먼저 올린다.
+module load gcc/10.2.0 2>/dev/null || module load gcc/8.3.0 2>/dev/null || module load gcc/7.2.0 2>/dev/null
+module load openmpi/3.1.0 2>/dev/null || echo "  openmpi/3.1.0 로드 실패"
+module list 2>&1 | sed 's/^/  /'
+echo "  mpirun: $(command -v mpirun || echo 없음)"
+T=$(mktemp -d); pushd "$T" >/dev/null
+printf '! HF STO-3G\n%%pal nprocs 4 end\n* xyz 0 1\n H 0 0 0\n H 0 0 0.74\n*\n' > p.inp
+export LD_LIBRARY_PATH="$(dirname "$ORCA"):${LD_LIBRARY_PATH:-}"
+timeout 600 "$ORCA" p.inp > p.out 2> p.err
+if grep -q 'ORCA TERMINATED NORMALLY' p.out; then
+    echo "  >>> ORCA 병렬 성공 (openmpi/3.1.0). 반응당 여러 코어를 쓸 수 있다."
+    MPI_OK=1
+else
+    echo "  >>> ORCA 병렬 실패. stderr 앞부분:"; head -5 p.err | sed 's/^/      /'
+    echo "      → autodE 를 n_cores=1 로 돌려야 한다 (느림). OpenMPI 4.1.8 직접 빌드가 대안."
+    MPI_OK=0
+fi
+popd >/dev/null; rm -rf "$T"
+echo "MPI_OK=$MPI_OK" > "$RUN_DIR/nurion/mpi_status.txt"
+
+say "1. python 3.9.5 + venv"
+module load python/3.9.5 2>/dev/null || { echo "  python/3.9.5 모듈 실패"; FAIL=$((FAIL+1)); }
+python3 -V
+if [ ! -x "$VENV/bin/python" ]; then
+    python3 -m venv "$VENV" || FAIL=$((FAIL+1))
+fi
+# shellcheck disable=SC1090
+source "$VENV/bin/activate"
+python -m pip install --upgrade pip setuptools wheel -q || FAIL=$((FAIL+1))
+
+say "2. 과학 패키지 (pypi)"
+python -m pip install -q "rdkit>=2022.09" "networkx>=3" numpy scipy pandas pyyaml cython || FAIL=$((FAIL+1))
+python - <<'PY'
+import importlib
+for m in ("rdkit", "networkx", "numpy", "scipy", "pandas", "yaml", "Cython"):
+    mod = importlib.import_module(m)
+    print(f"  {m:10s} {getattr(mod,'__version__','ok')}")
+PY
+
+say "3. autodE 1.4.5 (tag)"
+module load gcc/10.2.0 2>/dev/null || module load gcc/8.3.0 2>/dev/null
+gcc --version | head -1 | sed 's/^/  /'
+if ! python -c 'import autode' 2>/dev/null; then
+    [ -d "$ENV_ROOT/autodE/.git" ] || git clone -q https://github.com/duartegroup/autodE.git "$ENV_ROOT/autodE"
+    pushd "$ENV_ROOT/autodE" >/dev/null
+    git fetch -q --tags
+    git checkout -q refs/tags/v1.4.5          # 같은 이름의 branch 와 구분
+    echo "  commit $(git rev-parse HEAD)  (요구 e7e71b33d8659fe921c16f877f9c1adddc4f9cff)"
+    python -m pip install -q -e . || FAIL=$((FAIL+1))
+    popd >/dev/null
+fi
+python - <<'PY'
+import autode as ade
+print("  autodE", ade.__version__)
+for ext in ("cconf_gen", "ade_dihedrals", "ade_rb_opt"):
+    try:
+        __import__(ext); print(f"  확장 {ext} OK")
+    except Exception as e:
+        print(f"  확장 {ext} 실패: {e}")
+PY
+
+say "4. xtb 6.7.1"
+if [ ! -x "$XTB_DIR/bin/xtb" ]; then
+    curl -sSL -o xtb.tar.xz \
+      https://github.com/grimme-lab/xtb/releases/download/v6.7.1/xtb-6.7.1-linux-x86_64.tar.xz \
+      && tar -xf xtb.tar.xz && rm -f xtb.tar.xz
+    # 6.7.x 압축은 xtb-dist/ 로 풀린다. 버전 이름으로 풀리는 경우도 함께 받는다.
+    if [ ! -x "$XTB_DIR/bin/xtb" ]; then
+        for cand in "$ENV_ROOT/xtb-dist" "$ENV_ROOT"/xtb-6.7.1*; do
+            [ -x "$cand/bin/xtb" ] || continue
+            [ "$cand" = "$XTB_DIR" ] && break
+            rm -rf "$XTB_DIR"; mv "$cand" "$XTB_DIR"; break
+        done
+    fi
+fi
+"$XTB_DIR/bin/xtb" --version 2>&1 | head -3 | sed 's/^/  /'
+ls "$ENV_ROOT" | sed 's/^/  ls: /'
+
+say "5. EDA-ASM 저장소 (branch d1-build)"
+if [ ! -d "$REPO/.git" ]; then
+    git clone -q --branch d1-build https://github.com/yeseolee-chem/EDA-ASM.git "$REPO" \
+      || echo "  clone 실패 — 비공개 저장소면 토큰이 필요하다"
+fi
+if [ -d "$REPO/.git" ]; then
+    echo "  commit $(git -C "$REPO" rev-parse --short HEAD)  (기준 3d5284f)"
+    for f in analysis/espley_xtb_repro/fragmenter.py \
+             analysis/b3lyp_full/build_strategy/graph/fragmenter.py \
+             label_true/scripts/_common.py; do
+        p="$REPO/$f"; [ -f "$p" ] || { echo "  없음: $f"; continue; }
+        grep -q '"Si"' "$p" || python - "$p" <<'PY'
+import re, sys
+p = sys.argv[1]; s = open(p).read()
+s2 = re.sub(r'("Br"\s*:\s*1\.20)', r'\1, "Si": 1.11', s)      # COV (Cordero 2008)
+s2 = re.sub(r'("Br"\s*:\s*35)',    r'\1, "Si": 14',   s2)      # Z
+if s2 != s:
+    open(p, "w").write(s2); print(f"  Si 추가: {p}")
+else:
+    print(f"  Si 추가 지점을 못 찾음: {p}")
+PY
+    done
+fi
+
+say "6. D0 대조 자료의 p*.xyz (스펙 §4.5)"
+for d in 20 105; do
+    if ls "$PROFILES/$d"/p*.xyz >/dev/null 2>&1; then
+        echo "  $d: 이미 있음"
+    elif [ -f "$TARBALL" ]; then
+        tar -xzf "$TARBALL" -C "$PROFILES/.." --wildcards "full_dataset_profiles/$d/p*.xyz" 2>/dev/null \
+          || tar -xzf "$TARBALL" -C "$PROFILES/.." --wildcards "*$d/p*.xyz" 2>/dev/null
+        ls "$PROFILES/$d"/p*.xyz >/dev/null 2>&1 && echo "  $d: 추출함" || echo "  $d: 추출 실패 (수동 확인 필요)"
+    fi
+done
+
+say "7. config_run.yaml host 블록 채우기"
+python - "$RUN_DIR/config_run.yaml" "$REPO" "$VENV" "$XTB_DIR/bin/xtb" "$ORCA" "$PROFILES" <<'PY'
+import re, sys
+cfg, repo, venv, xtb, orca, prof = sys.argv[1:7]
+s = open(cfg).read()
+sub = {
+    r"^repo_root:.*$":   f"repo_root: {repo}",
+    r"^scratch:.*$":     "scratch: /scratch/e1977a01/d1_scratch",
+    r"^conda_sh:.*$":    "conda_sh: null",
+    r"^conda_env:.*$":   "conda_env: null",
+    r"^venv:.*$":        f"venv: {venv}",
+    r"^orca_bin:.*$":    f"orca_bin: {orca}",
+    r"^xtb_bin:.*$":     f"xtb_bin: {xtb}",
+    r"^mpi_root:.*$":    "mpi_root: /apps/compiler/gcc/7.2.0/openmpi/3.1.0",
+    r"^d0_profiles:.*$": f"d0_profiles: {prof}",
+    r"^cpus_per_task:.*$": "cpus_per_task: 8",
+}
+for pat, rep in sub.items():
+    s = re.sub(pat, rep, s, flags=re.M)
+open(cfg, "w").write(s)
+print("  host 블록 갱신:", cfg)
+PY
+mkdir -p /scratch/e1977a01/d1_scratch/jobs
+
+say "7b. nurion/env.sh — 다른 PBS 스크립트가 source 할 환경 파일"
+# venv 의 python 은 module python/3.9.5 의 libpython3.9.so 에 의존한다.
+# 모듈을 올리지 않은 셸에서는 "error while loading shared libraries" 로 죽는다.
+# 그래서 환경을 한 곳에 적어 두고 pilot/worker 가 그것을 source 한다.
+cat > "$RUN_DIR/nurion/env.sh" <<ENVSH
+# install.pbs 가 자동 생성 ($(date -Is)). 손으로 고치지 말 것.
+module load gcc/10.2.0 2>/dev/null || module load gcc/8.3.0 2>/dev/null || true
+module load openmpi/3.1.0 2>/dev/null || true
+module load python/3.9.5 2>/dev/null || true
+export D1_ENV_ROOT=$ENV_ROOT
+export D1_REPO=$REPO
+export D1_PY=$VENV/bin/python
+export XTB_BIN=$XTB_DIR/bin/xtb
+export XTBHOME=$XTB_DIR
+export XTBPATH=$XTB_DIR/share/xtb
+export ORCA_BIN=$ORCA
+export PATH=$VENV/bin:$XTB_DIR/bin:$(dirname "$ORCA"):\$PATH
+export LD_LIBRARY_PATH=$(dirname "$ORCA"):\${LD_LIBRARY_PATH:-}
+export OMP_NUM_THREADS=1
+export MKL_NUM_THREADS=1
+export AUTODE_LOG_LEVEL=WARNING
+ENVSH
+echo "  썼다: $RUN_DIR/nurion/env.sh"
+sed 's/^/    /' "$RUN_DIR/nurion/env.sh"
+
+say "8. 검증"
+need "venv python"      "[ -x '$VENV/bin/python' ]"
+need "autodE 1.4.5"     "'$VENV/bin/python' -c 'import autode;assert autode.__version__==\"1.4.5\"'"
+need "rdkit"            "'$VENV/bin/python' -c 'import rdkit'"
+need "xtb"              "[ -x '$XTB_DIR/bin/xtb' ]"
+need "ORCA"             "[ -x '$ORCA' ]"
+need "저장소"           "[ -d '$REPO/D1_build/d1_autode_pilot' ]"
+# 사슬이 실제로 호출하는 파일들. 하나라도 없으면 파일럿이 12건 전부 rc=3 으로 끝난다.
+for f in pilot_env.sh run_ts.py make_reference.py build_sp_inputs.py assemble.py; do
+    need "저장소 $f" "[ -f '$REPO/D1_build/d1_autode_pilot/$f' ]"
+done
+echo "  --- D1_build/d1_autode_pilot 내용 ---"
+ls "$REPO/D1_build/d1_autode_pilot" 2>&1 | sed 's/^/    /' 
+need "Si 원소 표"       "grep -q '\"Si\"' '$REPO/analysis/espley_xtb_repro/fragmenter.py'"
+# 모듈이 올라가 있지 않은 새 로그인 셸에서도 되는지 — pilot 이 실제로 만나는 상황.
+# (login shell 이어야 module 함수가 정의된다. --noprofile 로는 module 자체가 없다.)
+need "env.sh 로 python" "bash -l -c 'source $RUN_DIR/nurion/env.sh; \$D1_PY -c \"import autode, rdkit, yaml\"'"
+need "env.sh 로 xtb"    "bash -l -c 'source $RUN_DIR/nurion/env.sh; \$XTB_BIN --version' >/dev/null 2>&1"
+need "env.sh 로 ORCA"   "bash -l -c 'source $RUN_DIR/nurion/env.sh; [ -x \$ORCA_BIN ]'"
+
+say "9. 단위 테스트 (QM 없음)"
+"$VENV/bin/python" "$RUN_DIR/tests/test_method_lines_gates.py" || FAIL=$((FAIL+1))
+"$VENV/bin/python" "$RUN_DIR/audit_manifest.py" >/dev/null && echo "  매니페스트 검산 OK" || FAIL=$((FAIL+1))
+
+say "결과"
+echo "실패 $FAIL 건.  MPI_OK=$MPI_OK"
+[ "$FAIL" -eq 0 ] && echo "다음: qsub nurion/pilot.pbs" || echo "위 [FAIL] 항목을 먼저 해결할 것."
+exit $FAIL

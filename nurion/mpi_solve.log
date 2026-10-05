@@ -1,0 +1,59 @@
+
+===== 0. 노드 (09:55:47) =====
+  node5777    Intel(R) Xeon Phi(TM) CPU 7250 @ 1.40GHz
+  ISA: avx2 fma avx512f avx512cd avx512er avx512pf
+  dmesg 읽기: 가능   libSegFault: /lib64/libSegFault.so
+
+===== 1. MPI 리듀스를 타입·연산별로 (원소 100,000개) (09:55:47) =====
+  [op/avx 켬 — 기본값]
+  double SUM             ok
+  double MAX             ok
+  float  SUM             ok
+  int64  SUM                 mpirun noticed that process rank 0 with PID 0 on node node5777 exited on signal 4 (Illegal instruction).
+    dmesg: [293245.248133] traps: red[31647] trap invalid opcode ip:2aaab542a0b8 sp:7fffffffbaf8 error:0 in mca_op_avx.so[2aaab5411000+30000]
+    dmesg: [293245.248162] traps: red[31643] trap invalid opcode ip:2aaab542a0b8 sp:7fffffffbaf8 error:0
+    dmesg: [293245.248315] traps: red[31644] trap invalid opcode ip:2aaab542a0b8 sp:7fffffffbaf8 error:0
+  [op/avx 끔 — OMPI_MCA_op=^avx]
+  double SUM             ok
+  double MAX             ok
+  float  SUM             ok
+  int64  SUM             ok
+  int32  SUM             ok
+  int32  BAND            ok
+  int16  SUM  (BW 필요) ok
+  int8   SUM  (BW 필요) ok
+  int8   MAX  (BW 필요) ok
+  int8   BOR  (BW 필요) ok
+  전부 통과 (double 합 10, 4 rank 기대값 10)
+  >>> op/avx 가 SIGILL 의 출처다. op=^avx 로 피한다.
+
+===== 2. ORCA 병렬 (09:55:54) =====
+  직렬 (대조)                      성공
+  nprocs 4, btl=self,tcp               실패  mpirun noticed that process rank 1 with PID 0 on node node5777 exited 
+      dmesg: [293263.454842] traps: orca_startup_mp[31841] trap invalid opcode ip:2aaaca066ddb sp:7ffffff036a8 error:0
+      dmesg: [293263.454859] traps: orca_startup_mp[31839] trap invalid opcode ip:2aaaca066ddb sp:7ffffff036a8 error:0
+      dmesg: [293263.454868] traps: orca_startup_mp[31842] trap invalid opcode ip:2aaaca066ddb sp:7ffffff036a8 error:0
+  nprocs 4, + op=^avx                  성공
+  nprocs 8, + op=^avx                  성공
+  nprocs 2, + op=^avx                  성공
+  nprocs 4, + op=^avx coll=^tuned      성공
+
+===== 5. 가속 측정 (벤젠 B3LYP D3BJ def2-TZVP SP) (09:57:07) =====
+  환경:
+    OMPI_MCA_btl=self,tcp
+    OMPI_MCA_op=^avx
+  직렬  : 415s OK
+  4코어 : 148s  가속 2.80x  효율 70%
+  8코어 : 110s  가속 3.77x  효율 47%
+  에너지 일치:
+    FINAL SINGLE POINT ENERGY      -232.202090300639
+    FINAL SINGLE POINT ENERGY      -232.202090300640
+    FINAL SINGLE POINT ENERGY      -232.202090300639
+
+===== 결론 (10:08:22) =====
+  병렬 된다. nurion/mpi_btl.txt:
+    OMPI_MCA_btl=self,tcp
+    OMPI_MCA_op=^avx
+  다음: qsub nurion/pilot.pbs
+
+작업 폴더: /scratch/e1977a01/d1_scratch/mpi_solve

@@ -1,0 +1,115 @@
+#!/bin/bash
+#PBS -V
+#PBS -N d1hw
+#PBS -q normal
+#PBS -l select=1:ncpus=68:mpiprocs=1:ompthreads=68
+#PBS -l walltime=06:00:00
+#PBS -A etc
+#PBS -r n
+#PBS -j oe
+#PBS -o /scratch/e1977a01/d1_run/nurion/hw_diag.pbslog
+# =====================================================================
+# 하드웨어 진단 (SPEC_D1_FIX1 §10) — 보고만 한다. 설정은 바꾸지 않는다.
+#   cd /scratch/e1977a01/d1_run && qsub nurion/hw_diag.pbs
+# 결과: /scratch/e1977a01/d1_run/results/HW_REPORT.md
+#
+# 작업 1개, worker 와 같은 PBS 머리줄(노드 하나 · 68코어) · 같은 환경(nurion/env.sh, mpi_btl.txt), 반응당 8코어.
+# 스펙의 SLURM 명령은 이 서버(PBS Pro)의 것으로 바꾼다: scontrol show job → qstat -f, scontrol show node → pbsnodes.
+# 기준 계산: C0020 의 TS 구조(jobs_pilot_v1/C0020/ts.xyz)로 B3LYP-D3BJ/def2-SVP 단일점을 1프로세스와 8프로세스로.
+# 계산은 노드 로컬 $TMPDIR 에서 돌리고, 출력만 /scratch/e1977a01/d1_scratch/hw_diag/<잡번호>/ 로 남긴다.
+# =====================================================================
+set -uo pipefail
+RUN_DIR=/scratch/e1977a01/d1_run
+cd "$RUN_DIR" || exit 1
+source "$RUN_DIR/nurion/env.sh" || { echo "env.sh 를 읽지 못했다"; exit 2; }
+if [ -f "$RUN_DIR/nurion/mpi_btl.txt" ]; then
+    . "$RUN_DIR/nurion/mpi_btl.txt"
+    if [ -z "${OMPI_MCA_btl:-}" ]; then unset OMPI_MCA_btl; else export OMPI_MCA_btl; fi
+    [ -n "${OMPI_MCA_op:-}" ] && export OMPI_MCA_op
+    [ -n "${EXTRA_LD:-}" ] && export LD_LIBRARY_PATH="$EXTRA_LD:${LD_LIBRARY_PATH:-}"
+    export OMPI_MCA_btl_base_warn_component_unused=0
+fi
+export OMPI_MCA_hwloc_base_binding_policy=none      # worker.pbs 와 같게
+J=${PBS_JOBID%%.*}
+OUT=/scratch/e1977a01/d1_scratch/hw_diag/$J; mkdir -p "$OUT"
+W=${TMPDIR:-/tmp}/hw_diag.$J; mkdir -p "$W"
+R="$RUN_DIR/results/HW_REPORT.md.part"
+XYZ=/scratch/e1977a01/d1_scratch/jobs_pilot_v1/C0020/ts.xyz
+[ -f "$XYZ" ] || XYZ=/scratch/e1977a01/d1_scratch/jobs/C0020/ts.xyz
+sec() { echo; echo "## $*"; echo; }
+code() { echo '```'; "$@" 2>&1 | head -${LINES_MAX:-80}; echo '```'; }
+
+read -r CHG MULT <<< "$("$D1_PY" -c "
+import csv
+r = next(r for r in csv.DictReader(open('$RUN_DIR/pilot_manifest.csv')) if r['job_id'] == 'C0020')
+print(r['charge'] or 0, r['mult'] or 1)")"
+mkinp() {   # $1 nprocs → sp_<n>.inp
+    { echo "! B3LYP D3BJ def2-SVP TightSCF"
+      echo "%maxcore 3000"
+      [ "$1" -gt 1 ] && echo "%pal nprocs $1 end"
+      echo "* xyzfile ${CHG:-0} ${MULT:-1} ts.xyz"; } > "$W/sp_$1.inp"
+}
+run_sp1() {   # $1 nprocs
+    ( cd "$W" && "$ORCA_BIN" "sp_$1.inp" > "sp_$1.out" 2> "sp_$1.err" )
+}
+
+{
+echo "# HW_REPORT — SPEC_D1_FIX1 §10 하드웨어 진단 (보고만, 설정 변경 없음)"
+echo
+echo "- 잡 ${PBS_JOBID:-?} · 노드 $(uname -n) · $(date -Is)"
+echo "- 같은 PBS 머리줄(worker.pbs): select=1:ncpus=68:mpiprocs=1:ompthreads=68, 큐 normal"
+echo "- ORCA $ORCA_BIN · MPI ${MPI_ROOT:-?} · OMPI_MCA_btl=${OMPI_MCA_btl:-(기본)}"
+
+sec "CPU (lscpu)"
+code lscpu
+sec "할당"
+echo "- nproc: $(nproc)"
+echo "- taskset: $(taskset -cp $$ 2>&1)"
+echo "- /proc/self/status Cpus_allowed_list: $(grep Cpus_allowed_list /proc/self/status | awk '{print $2}')"
+echo
+echo "qstat -f \$PBS_JOBID (scontrol show job 에 해당):"
+LINES_MAX=60 code qstat -f "${PBS_JOBID:-}"
+echo
+echo "pbsnodes $(uname -n) (scontrol show node 에 해당: resources_available.ncpus, jobs, state):"
+LINES_MAX=60 code pbsnodes "$(uname -n)"
+echo
+echo "이 노드의 다른 잡 (pbsnodes 의 jobs 줄):"
+code bash -c "pbsnodes $(uname -n) 2>/dev/null | grep -E '^ *jobs' || echo '(jobs 줄 없음 — 이 잡만)'"
+sec "저장"
+code df -hT /scratch/e1977a01/d1_scratch "${TMPDIR:-/tmp}"
+
+sec "기준 계산: C0020 TS 구조, B3LYP-D3BJ/def2-SVP 단일점 (1프로세스 · 8프로세스)"
+echo "- 구조: $XYZ ($(head -1 "$XYZ" 2>/dev/null) 원자, 전하 ${CHG:-0}, 다중도 ${MULT:-1})"
+cp "$XYZ" "$W/ts.xyz"
+mkinp 1; mkinp 8
+t0=$(date +%s); run_sp1 1; t1=$(date +%s)
+echo "- 1프로세스: 벽시계 $((t1 - t0)) s · $(grep -h 'TOTAL RUN TIME' "$W/sp_1.out" | tail -1)"
+# 8프로세스: 도는 도중 한 번 배치를 본다
+( cd "$W" && "$ORCA_BIN" sp_8.inp > sp_8.out 2> sp_8.err ) & P=$!
+sleep 45
+echo
+echo "8프로세스 계산 도중 (45 s 뒤) 배치 — ps -eo pid,psr,pcpu,comm | grep orca:"
+code bash -c "ps -eo pid,psr,pcpu,comm | grep -i orca"
+echo "- /proc/loadavg: $(cat /proc/loadavg)"
+echo "- 서로 다른 코어(psr) 수: $(ps -eo psr,comm | grep -i orca_ | awk '{print $1}' | sort -u | wc -l)"
+wait $P; t2=$(date +%s)
+echo
+echo "- 8프로세스: 벽시계 $((t2 - t1 - 0)) s (도중 관찰 포함) · $(grep -h 'TOTAL RUN TIME' "$W/sp_8.out" | tail -1)"
+echo "- 8프로세스 확인: $(grep -h 'parallel MPI-processes' "$W/sp_8.out" | head -1)"
+for n in 1 8; do
+    echo
+    echo "단계별 시간표 (sp_$n.out, TIMINGS):"
+    LINES_MAX=40 code bash -c "sed -n '/Timings for individual modules/,/TOTAL RUN TIME/p' '$W/sp_$n.out' | head -40"
+    grep -h 'FINAL SINGLE POINT ENERGY' "$W/sp_$n.out" | tail -1 | sed "s/^/- sp_$n: /"
+done
+cp "$W"/sp_*.inp "$W"/sp_*.out "$OUT"/ 2>/dev/null
+
+sec "판단에 쓸 것 (설정은 바꾸지 않는다 — 바꿀 것이 보이면 제안만)"
+tpc=$(lscpu | awk -F: '/Thread\(s\) per core/{gsub(/ /,"",$2); print $2}')
+echo "- 코어당 스레드 $tpc: 할당 68 은 $( [ "${tpc:-1}" -gt 1 ] && echo "하이퍼스레드가 켜진 노드의 물리 코어 수인지 논리 CPU 수인지 lscpu 의 CPU(s)·Core(s) per socket 와 맞춰 볼 것" || echo "물리 코어")"
+echo "- 8프로세스 / 1프로세스 시간 비: 위 TOTAL RUN TIME 두 줄로 (8배에 가까울수록 병렬 효율이 좋다)"
+echo "- 출력 사본: $OUT/"
+} > "$R" 2>&1
+mv "$R" "$RUN_DIR/results/HW_REPORT.md"
+rm -rf "$W"
+echo "HW_REPORT: $RUN_DIR/results/HW_REPORT.md"

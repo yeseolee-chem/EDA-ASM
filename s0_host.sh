@@ -1,0 +1,138 @@
+#!/bin/bash
+#SBATCH --job-name=d1s0
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=32G
+#SBATCH --time=12:00:00
+#SBATCH --output=%x_%j.log
+# ─────────────────────────────────────────────────────────────────────
+# s0_host.sh — Phase S0 사전 점검 (SPEC_D1_RUN §5 + SPEC_D1_FIX1 §6).
+#   이 서버(누리온 PBS): cd /scratch/e1977a01/d1_run && qsub nurion/s0.pbs   (계산 노드, 반응당 8코어)
+#   (#SBATCH 줄은 원 스펙의 SLURM 용이라 PBS 에서는 읽히지 않는다)
+#   worker 와 같은 환경: nurion/env.sh → run_env.sh (저장소 pilot_env.sh + run_stage · run_sp 재정의)
+#
+# 저장소 d1_autode_pilot/s0_preflight.sh 의 사본을 이 서버에 맞게 줄인 것이다.
+# D0 원자료가 필요한 두 단계("config tags on all D0 TS geometries", "input parity")는
+# 이 서버에 자료가 없으면 생략하고 ENV_REPORT.md 에 사유를 적는다 (스펙 §5).
+#
+# 하나라도 FAIL 이면 파일럿을 시작하지 않는다.
+# ─────────────────────────────────────────────────────────────────────
+set -uo pipefail
+RUN_DIR="$(cd "$(dirname "$0")" && pwd)"
+CONFIG="${D1P_CONFIG:-$RUN_DIR/config_run.yaml}"
+cfg() { python3 -c "import yaml;print(yaml.safe_load(open('$CONFIG'))$1)"; }
+SCRATCH="$(cfg "['scratch']")"
+REPO="$(cfg "['repo_root']")"
+PILOT="$REPO/D1_build/d1_autode_pilot"
+export PILOT_DIR="${PILOT_DIR:-$PILOT}" D1P_CONFIG="$CONFIG"
+# shellcheck disable=SC1091
+source "$RUN_DIR/run_env.sh"          # run_task.sh 와 같은 파일 (SPEC_D1_FIX1 §3 · §6)
+REPORT="$RUN_DIR/S0_REPORT.md"
+FAILED=0
+step() { echo; echo "===== $* ====="; }
+ok()   { echo "[OK]   $*"; }
+bad()  { echo "[FAIL] $*"; FAILED=$((FAILED+1)); }
+
+{
+echo "# S0_REPORT — $(date -Is)  host $(uname -n)"
+echo
+
+step "1. 버전"
+bash "$RUN_DIR/install_env_host.sh" --verify && ok "환경 검증" || bad "환경 검증"
+python3 -c "import matplotlib, PIL, loky; print('  matplotlib', matplotlib.__version__, '· backend', matplotlib.get_backend())" \
+    && ok "import matplotlib (autodE 가 경로 그림을 그릴 때 쓴다)" || bad "import matplotlib"
+[ "${SLURM_CPUS_PER_TASK:-0}" -eq "$(cfgget cpus_per_task)" ] && ok "코어 수 SLURM_CPUS_PER_TASK=${SLURM_CPUS_PER_TASK} = cpus_per_task" \
+    || bad "cores mismatch: SLURM_CPUS_PER_TASK=${SLURM_CPUS_PER_TASK:-unset} (cpus_per_task=$(cfgget cpus_per_task))"
+echo "  python $(command -v python3) · 노드 $(uname -n) · TMPDIR ${TMPDIR:-없음}"
+
+step "2. 번들 무결성 (스펙 §3.2)"
+( cd "$RUN_DIR" && sha256sum -c sha256sums.txt ) && ok "sha256" || bad "sha256 (sha256sums.txt 를 먼저 만들 것)"
+
+step "3. 매니페스트 검산 (스펙 §3.3)"
+python3 "$RUN_DIR/audit_manifest.py" && ok "매니페스트" || bad "매니페스트"
+
+step "4. 단위 테스트 (QM 없음)"
+python3 "$RUN_DIR/tests/test_method_lines_gates.py" && ok "method_lines/gates" || bad "method_lines/gates"
+python3 "$RUN_DIR/tests/test_stereo_check.py" --manifest "$RUN_DIR/d1_manifest.csv" --repo "$REPO" --n 400 \
+    && ok "stereo_check 400행" || bad "stereo_check"
+python3 "$PILOT/tests/xtb_scan_format.py" && ok "xtb 출력 형식" || bad "xtb 출력 형식"
+
+step "5. Si 원소 표 (스펙 §4.4)"
+python3 - "$REPO" <<'PY'
+import re, sys, pathlib
+repo = pathlib.Path(sys.argv[1]); bad = []
+targets = ["analysis/espley_xtb_repro/fragmenter.py",
+           "analysis/b3lyp_full/build_strategy/graph/fragmenter.py",
+           "label_true/scripts/_common.py"]
+for t in targets:
+    p = repo / t
+    if not p.is_file(): bad.append(f"{t}: 파일 없음"); continue
+    s = p.read_text()
+    if not re.search(r'"Si"\s*:\s*1\.11', s): bad.append(f"{t}: COV 에 Si 1.11 없음")
+    if not re.search(r'"Si"\s*:\s*14', s):    bad.append(f"{t}: Z 에 Si 14 없음")
+# 빠뜨린 곳이 더 있는지
+import subprocess
+hits = subprocess.run(["grep", "-rl", '"Br": 1.20', str(repo)], capture_output=True, text=True).stdout.split()
+for h in hits:
+    s = open(h).read()
+    if '"Si"' not in s: bad.append(f"{h}: COV 표에 Si 없음 (grep 로 발견)")
+print("\n".join(bad) if bad else "Si 표 OK")
+sys.exit(1 if bad else 0)
+PY
+[ $? -eq 0 ] && ok "Si 원소 표" || bad "Si 원소 표"
+
+step "6. smoke chain (가장 작은 반응 하나, 빈 폴더에서)"
+export RUN_DIR D1P_CONFIG="$CONFIG"
+JD="$SCRATCH/jobs/S0"
+if [ -e "$JD" ]; then                  # SPEC_D1_FIX1 §6: 기존 jobs/S0 는 jobs_stale/ 로 (지우지 않는다)
+    mkdir -p "$SCRATCH/jobs_stale" && mv "$JD" "$SCRATCH/jobs_stale/S0_$(date +%Y%m%dT%H%M%S)" && echo "  기존 S0 → jobs_stale/"
+fi
+bash "$RUN_DIR/run_task.sh" S0 "$RUN_DIR/manifest_s0.csv" "ts;stereo;ref;inputs;sp;label"
+[ -f "$JD/.done_label" ] && ok "smoke 사슬 완주" || bad "smoke 사슬 ( $(ls "$JD"/.fail_* 2>/dev/null) )"
+
+step "7. OptTS 입력 머리부 (스펙 §5)"
+python3 - "$JD" "$RUN_DIR" <<'PY'
+import glob, sys, re
+want = ["! OptTS Freq B3LYP RIJCOSX D3BJ def2-SVP def2/J  CPCM(Water)",
+        "%geom", "Calc_Hess true", "Recalc_Hess 30", "Trust -0.1", "MaxIter 100", "end",
+        "%cpcm", "smd true", 'SMDsolvent "water"', "end"]
+sys.path.insert(0, sys.argv[2])
+import fix1_checks as fx                       # ts/ 가 노드 로컬이었으면 $JD/ts.tar 안에 있다
+fs = sorted(n for n in fx.orca_inputs(sys.argv[1]) if "/transition_states/" in n and n.endswith("_optts_orca.inp"))
+if not fs: print("OptTS 입력을 찾지 못함"); sys.exit(1)
+txt = fx.orca_inputs(sys.argv[1])[fs[0]].decode()
+norm = lambda s: re.sub(r"\s+", " ", s).strip().lower()
+head = norm("\n".join(txt.splitlines()[:14]))
+miss = [w for w in want if norm(w) not in head]
+print(f"{fs[0]}\n" + ("머리부 일치" if not miss else f"빠진 줄: {miss}"))
+sys.exit(1 if miss else 0)
+PY
+[ $? -eq 0 ] && ok "OptTS 머리부" || bad "OptTS 머리부"
+
+step "8. smoke 결과 검사"
+python3 "$RUN_DIR/gates.py" "$JD" && ok "게이트" || bad "게이트"
+python3 "$RUN_DIR/method_lines.py" "$JD" && ok "입력 문구(SMD 3회)" || bad "입력 문구"
+
+step "9. 코어 수와 기록 (SPEC_D1_FIX1 §6)"
+python3 - "$JD" "$RUN_DIR" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[2])
+import fix1_checks as fx
+pc = fx.pal_check(sys.argv[1])
+want = {"sp/frag1_dist.inp", "sp/frag2_dist.inp", "sp/frag1_rel.inp", "sp/frag2_rel.inp"}
+print(f"  ORCA 입력 {pc['n_inputs']}개 · %pal 없는 것 {pc['no_pal']} · nprocs 값 {pc['nprocs']}")
+print(f"  (참고) ORCA 가 EDA 안에서 쓴 조각 입력의 %pal: {pc['eda_sub_has_pal']}")
+sys.exit(0 if set(pc["no_pal"]) == want else 1)
+PY
+[ $? -eq 0 ] && ok "%pal 이 없는 ORCA 입력은 sp/frag*.inp 4개뿐" || bad "%pal 없는 입력이 sp/frag*.inp 4개와 다르다 (반응물·생성물 최적화가 8코어로 돌지 않았다)"
+miss=""; for s in ts stereo ref inputs sp label; do cut -f1 "$JD/timing.tsv" 2>/dev/null | grep -qx "$s" || miss="$miss $s"; done
+[ -z "$miss" ] && ok "timing.tsv 에 여섯 단계 행 (ts stereo ref inputs sp label)" || bad "timing.tsv 에 없는 단계:$miss"
+[ -s "$JD/attempts.tsv" ] && ok "attempts.tsv $(wc -l < "$JD/attempts.tsv")줄" || bad "attempts.tsv 없음"
+
+echo
+if [ $FAILED -eq 0 ]; then echo "## S0 PASS"; else echo "## S0 FAIL — 실패 $FAILED 건. 파일럿을 시작하지 않는다."; fi
+} 2>&1 | tee "$REPORT"
+
+# 위 { … } 는 파이프 안(서브셸)에서 돌아 FAILED 가 여기로 오지 않는다 — 보고서의 판정 줄로 끝낸다
+grep -q '^## S0 PASS' "$REPORT"

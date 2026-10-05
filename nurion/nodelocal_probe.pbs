@@ -1,0 +1,91 @@
+#!/bin/bash
+#PBS -V
+#PBS -N d1nlp
+#PBS -q normal
+#PBS -l select=1:ncpus=68:mpiprocs=1:ompthreads=68
+#PBS -l walltime=00:30:00
+#PBS -A etc
+#PBS -j oe
+#PBS -o /scratch/e1977a01/d1_run/nurion/nodelocal_probe.log
+# =====================================================================
+# 노드 로컬 저장소 조사 — "autodE 작업 폴더를 노드 로컬에 두는" 방법이 가능한지 잰다. 계산은 하지 않는다.
+#
+#   cd /scratch/e1977a01/d1_run && qsub nurion/nodelocal_probe.pbs     (끝나면 nodelocal_probe.log)
+#   (누리온은 /home01 에서 qsub 을 받지 않는다 — 반드시 /scratch 에서)
+#
+# 1. 노드 로컬 파일시스템: 종류(디스크/tmpfs), 크기, 파일 수 한도 — /tmp /var/tmp $TMPDIR /dev/shm
+# 2. 칸 16개 × 작은 파일 1,000개 (autodE 트리 흉내) 를 로컬에 만드는 시간
+# 3. 그 트리 하나를 /scratch 로 tar 한 파일로 보내는 시간 · 되살리는 시간 (체크포인트 비용)
+# 4. 큰 파일 쓰기 (ORCA 임시 파일 흉내) — 남은 공간이 충분할 때만, 칸당 300 MB
+# 쓰기는 $TMPDIR 아래와 /scratch/e1977a01/d1_scratch/nodelocal_probe/ 에만 하고 끝에 지운다.
+# =====================================================================
+set -uo pipefail
+say() { echo; echo "===== $* ($(date +%H:%M:%S)) ====="; }
+SP=/scratch/e1977a01/d1_scratch/nodelocal_probe; mkdir -p "$SP"
+echo "node $(uname -n)   TMPDIR=${TMPDIR:-(없음)}   PBS_JOBID=${PBS_JOBID:-}"
+
+say "0. 계산 노드에서 쓰는 도구 (worker 가 기대는 것)"
+# worker 는 계산 노드에서 qstat(죽은 worker 의 claim 판정)과 lfs quota(파일 수 문턱)를 부른다.
+# 둘 중 하나라도 안 되면 worker 의 동작이 바뀐다 — 먼저 확인한다.
+me=${USER:-$(id -un)}; jn=${PBS_JOBID%%.*}
+qs=$(qstat -u "$me" 2>&1); qrc=$?
+echo "  qstat -u: rc=$qrc · 이 잡($jn)이 목록에 $(echo "$qs" | awk -v j="$jn" '$1 ~ "^"j {f=1} END{print (f ? "있음" : "없음")}')"
+echo "$qs" | head -8 | sed 's/^/    | /'
+lq=$(timeout 120 lfs quota -u "$me" /scratch 2>&1); lrc=$?
+echo "  lfs quota: rc=$lrc"
+echo "$lq" | head -6 | sed 's/^/    | /'
+echo "  (worker 와 같은 방법으로 읽은 값: $(echo "$lq" | awk '$1=="/scratch"{print "용량KB "$2" / "$4" · 파일 "$6" / "$8; exit}'))"
+echo "  qsub 위치: $(command -v qsub || echo 없음) · 시계: $(date -Is)"
+
+say "1. 노드 로컬 파일시스템"
+for p in /tmp /var/tmp "${TMPDIR:-/nonexistent}" /dev/shm /scratch; do
+    [ -e "$p" ] || { echo "  $p: 없음"; continue; }
+    fs=$(df -PT "$p" 2>/dev/null | awk 'NR==2{printf "%s %s 크기 %.1fG 남음 %.1fG", $1, $2, $3/1048576, $5/1048576}')
+    ino=$(df -Pi "$p" 2>/dev/null | awk 'NR==2{printf "inode %s 중 남음 %s", $2, $4}')
+    echo "  $p → $fs · $ino"
+done
+echo "  메모리: $(free -g | awk '/Mem:/{print "전체 "$2"G 사용 "$3"G 남음 "$7"G"}')"
+grep -E ' (/tmp|/var/tmp|/dev/shm) ' /proc/mounts | sed 's/^/  mount: /'
+
+L=${TMPDIR:-/tmp}/nlprobe.$$
+mkdir -p "$L" || { echo "로컬 폴더를 만들 수 없다: $L"; exit 1; }
+avail_kb=$(df -Pk "$L" | awk 'NR==2{print $4}')
+
+say "2. 칸 16개 × 작은 파일 1,000개 (autodE 트리 흉내)"
+t0=$(date +%s.%N)
+for s in $(seq 1 16); do
+    d="$L/slot$s/ts/T0/conformers"; mkdir -p "$d"
+    for i in $(seq 1 1000); do printf 'C 0.0 0.0 %d.0\n' "$i" > "$d/conf$i.xyz"; done
+done
+t1=$(date +%s.%N)
+echo "  16,000개 생성: $(awk -v a=$t0 -v b=$t1 'BEGIN{printf "%.1f", b-a}') 초 · 로컬 사용 $(du -sh "$L" | cut -f1)"
+
+say "3. 트리 하나를 /scratch 로 보내고 되살리기 (체크포인트 비용)"
+t0=$(date +%s.%N); tar -cf "$SP/slot1.tar.part" -C "$L/slot1" ts && mv "$SP/slot1.tar.part" "$SP/slot1.tar"; t1=$(date +%s.%N)
+echo "  tar → /scratch: $(awk -v a=$t0 -v b=$t1 'BEGIN{printf "%.2f", b-a}') 초 · $(du -h "$SP/slot1.tar" | cut -f1) · /scratch 파일 1개"
+rm -rf "$L/restore"; mkdir -p "$L/restore"
+t0=$(date +%s.%N); tar -xf "$SP/slot1.tar" -C "$L/restore"; t1=$(date +%s.%N)
+echo "  /scratch → 로컬로 되살리기: $(awk -v a=$t0 -v b=$t1 'BEGIN{printf "%.2f", b-a}') 초 · 파일 $(find "$L/restore" -type f | wc -l) 개"
+t0=$(date +%s.%N)
+for s in $(seq 1 16); do tar -cf "$SP/slot$s.tar.part" -C "$L/slot$s" ts && mv "$SP/slot$s.tar.part" "$SP/slot$s.tar"; done
+t1=$(date +%s.%N)
+echo "  16칸 모두 체크포인트: $(awk -v a=$t0 -v b=$t1 'BEGIN{printf "%.1f", b-a}') 초"
+
+say "4. 큰 파일 쓰기 (ORCA 임시 파일 흉내, 칸당 300 MB)"
+need_kb=$(( 16 * 300 * 1024 + 4 * 1048576 ))
+if [ "$avail_kb" -gt "$need_kb" ]; then
+    t0=$(date +%s.%N)
+    for s in $(seq 1 16); do dd if=/dev/zero of="$L/slot$s/big.tmp" bs=1M count=300 status=none & done; wait
+    t1=$(date +%s.%N)
+    echo "  4.8 GB 동시 쓰기: $(awk -v a=$t0 -v b=$t1 'BEGIN{printf "%.1f", b-a}') 초 · 쓴 뒤 남은 공간 $(df -Ph "$L" | awk 'NR==2{print $4}')"
+    echo "  메모리 (tmpfs 면 여기서 줄어든다): $(free -g | awk '/Mem:/{print "사용 "$3"G 남음 "$7"G"}')"
+else
+    echo "  남은 공간 $((avail_kb/1048576)) GB — 4.8 GB 쓰기 시험은 건너뜀"
+fi
+
+say "5. 정리"
+rm -rf "$L" "$SP"
+echo "  로컬·시험 폴더 삭제. PBS 가 잡 끝에 TMPDIR 을 지우는지는 다음 잡에서 확인:"
+echo "  이 잡의 TMPDIR = ${TMPDIR:-(없음)} → 다음 잡에서 ls 해 볼 것"
+echo "${TMPDIR:-}" > /scratch/e1977a01/d1_run/nurion/nodelocal_probe.tmpdir
+echo; echo "===== 끝 $(date +%T) ====="

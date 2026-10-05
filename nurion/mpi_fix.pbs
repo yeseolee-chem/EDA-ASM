@@ -1,0 +1,151 @@
+#!/bin/bash
+#PBS -V
+#PBS -N d1mpifix
+#PBS -q normal
+#PBS -l select=1:ncpus=68:mpiprocs=1:ompthreads=68
+#PBS -l walltime=00:40:00
+#PBS -A etc
+#PBS -j oe
+#PBS -o /scratch/e1977a01/d1_run/nurion/mpi_fix.log
+# =====================================================================
+# ORCA 병렬을 살린다. install2 에서 남은 하나.
+#
+#   cd /scratch/e1977a01/d1_run && qsub nurion/mpi_fix.pbs
+#   (끝나면) cat nurion/mpi_fix.log
+#
+# 진단: OpenMPI 4.1.8 은 빌드됐고 mpirun 도 뜬다. 실패한 것은 BTL 선택이다.
+#   mca_btl_vader: libxpmem.so.0: cannot open shared object file   ... (ignored)
+#   A requested component was not found, or was unable to be opened.
+# configure 가 시스템 xpmem 헤더를 집어 vader 를 xpmem 의존으로 빌드했고,
+# 계산 노드에 그 런타임 라이브러리가 없다. 그런데 pilot_env.sh 가
+# OMPI_MCA_btl=self,vader,tcp 로 vader 를 **요구**하므로 못 열리면 거기서 끝난다.
+#
+# 여기서 하는 일
+#   1. libxpmem.so.0 이 노드 어딘가에 있는지 찾는다 (있으면 경로만 더하면 끝난다)
+#   2. BTL 조합 네 개로 ORCA %pal nprocs 4 를 실제로 돌려 본다
+#   3. 되는 조합으로 조금 큰 계산을 직렬 대 4코어로 재서 **가속이 실제로 있는지** 본다
+#      (공유메모리 없이 tcp 만으로 돌면 느릴 수 있다. 느리면 병렬의 의미가 없다)
+#   4. 결과를 nurion/mpi_btl.txt 와 nurion/mpi_status.txt 에 남긴다
+#      → run_task.sh 가 pilot_env.sh 를 source 한 **뒤에** 이 값으로 덮어쓴다
+#
+# 이것도 안 되면 --without-xpmem 으로 재빌드한다 (nurion/mpi_rebuild.pbs, 약 35분).
+# =====================================================================
+set -uo pipefail
+RUN_DIR=/scratch/e1977a01/d1_run
+source "$RUN_DIR/nurion/env.sh"
+WORK=/scratch/e1977a01/d1_scratch/mpi_fix; rm -rf "$WORK"; mkdir -p "$WORK"; cd "$WORK" || exit 1
+say() { echo; echo "===== $* ($(date +%H:%M:%S)) ====="; }
+echo "node $(uname -n)  코어 $(nproc --all)"
+echo "mpirun $("$MPI_ROOT/bin/mpirun" --version 2>&1 | head -1)"
+
+say "1. libxpmem 찾기"
+XPMEM_DIR=""
+for d in /usr/lib64 /usr/lib /opt/xpmem/lib64 /opt/cray/xpmem/default/lib64 /usr/lib64/xpmem; do
+    if ls "$d"/libxpmem.so* >/dev/null 2>&1; then
+        echo "  찾음: $(ls "$d"/libxpmem.so*)"; XPMEM_DIR="$d"; break
+    fi
+done
+[ -n "$XPMEM_DIR" ] || echo "  없음 (vader 는 이 노드에서 못 쓴다 — 경로 추가로는 해결되지 않는다)"
+echo "  vader 가 요구하는 것:"
+ldd "$MPI_ROOT/lib/openmpi/mca_btl_vader.so" 2>&1 | grep -iE 'xpmem|not found' | sed 's/^/    /'
+
+# ── ORCA 한 번 돌리고 (성공?, 초) 를 돌려준다 ────────────────────────
+run_orca() {   # run_orca <태그> <inp> [nprocs 설명용]
+    local tag=$1 inp=$2 t0 t1 rc
+    t0=$(date +%s)
+    timeout 1200 "$ORCA_BIN" "$inp" > "$tag.out" 2> "$tag.err"
+    t1=$(date +%s)
+    if grep -q 'ORCA TERMINATED NORMALLY' "$tag.out"; then
+        echo "$((t1 - t0))"
+        return 0
+    fi
+    echo "$((t1 - t0))"
+    return 1
+}
+
+printf '! HF STO-3G\n%%pal nprocs 4 end\n* xyz 0 1\n H 0 0 0\n H 0 0 0.74\n*\n' > h2.inp
+
+say "2. BTL 조합 시험 (H2, 4프로세스)"
+export OMPI_MCA_btl_base_warn_component_unused=0
+WINNER=""
+try_btl() {   # try_btl <설명> <OMPI_MCA_btl 값> [추가 LD_LIBRARY_PATH]
+    local desc=$1 btl=$2 extra=${3:-}
+    printf '  %-28s ' "$btl"
+    ( export OMPI_MCA_btl="$btl"
+      [ -n "$extra" ] && export LD_LIBRARY_PATH="$extra:$LD_LIBRARY_PATH"
+      cp h2.inp "t_$desc.inp"; rm -rf "t_$desc".{out,err}
+      run_orca "t_$desc" "t_$desc.inp" >/dev/null 2>&1 )
+    local rc=$?
+    if [ $rc -eq 0 ]; then
+        echo "성공"
+        [ -z "$WINNER" ] && WINNER="$btl|$extra"
+    else
+        echo "실패  $(grep -m1 -iE 'not found|error|abort' "t_$desc.err" 2>/dev/null | head -c 90)"
+    fi
+}
+try_btl tcp     "self,tcp"
+try_btl novader "^vader"
+try_btl sm      "self,sm,tcp"
+[ -n "$XPMEM_DIR" ] && try_btl vaderx "self,vader,tcp" "$XPMEM_DIR"
+try_btl vader   "self,vader,tcp"      # 대조: install2 가 쓴 값
+
+if [ -z "$WINNER" ]; then
+    say "결과"
+    echo "되는 조합이 없다. MPI_OK=0 으로 둔다."
+    echo "MPI_OK=0" > "$RUN_DIR/nurion/mpi_status.txt"
+    rm -f "$RUN_DIR/nurion/mpi_btl.txt"
+    echo
+    echo "다음 수단: qsub nurion/mpi_rebuild.pbs  (--without-xpmem 으로 재빌드, 약 35분)"
+    echo "그래도 안 되면 TS 단계를 1코어로 간다. SP 단계는 영향 없다."
+    exit 0
+fi
+BTL="${WINNER%%|*}"; EXTRA="${WINNER##*|}"
+echo "  → 쓸 조합: OMPI_MCA_btl=$BTL${EXTRA:+  (LD_LIBRARY_PATH += $EXTRA)}"
+
+say "3. 가속 측정 (벤젠, B3LYP D3BJ def2-TZVP SP)"
+# 병렬이 켜지는 것만으로는 쓸모가 없다. tcp 만으로도 실제로 빨라지는지 본다.
+cat > benz.xyz <<'XYZ'
+12
+
+C   1.390000   0.000000  0.000000
+C   0.695000   1.203800  0.000000
+C  -0.695000   1.203800  0.000000
+C  -1.390000   0.000000  0.000000
+C  -0.695000  -1.203800  0.000000
+C   0.695000  -1.203800  0.000000
+H   2.480000   0.000000  0.000000
+H   1.240000   2.147800  0.000000
+H  -1.240000   2.147800  0.000000
+H  -2.480000   0.000000  0.000000
+H  -1.240000  -2.147800  0.000000
+H   1.240000  -2.147800  0.000000
+XYZ
+hdr='! B3LYP D3BJ def2-TZVP TightSCF NoSym'
+{ echo "$hdr"; echo '%maxcore 3500'; echo '* xyzfile 0 1 benz.xyz'; } > s1.inp
+export OMPI_MCA_btl="$BTL"
+[ -n "$EXTRA" ] && export LD_LIBRARY_PATH="$EXTRA:$LD_LIBRARY_PATH"
+T1=$(run_orca s1 s1.inp); RC1=$?
+echo "  직렬      : ${T1}s  $([ $RC1 -eq 0 ] && echo OK || echo 실패)"
+for NP in 4 8; do
+    { echo "$hdr"; echo "%pal nprocs $NP end"; echo '%maxcore 3500'; echo '* xyzfile 0 1 benz.xyz'; } > "p$NP.inp"
+    rm -rf "p$NP".{out,err} "p$NP"*.tmp
+    TN=$(run_orca "p$NP" "p$NP.inp"); RCN=$?
+    if [ $RCN -eq 0 ] && [ "$T1" -gt 0 ] && [ "$TN" -gt 0 ]; then
+        printf '  %d코어    : %ss  가속 %.2fx  (코어당 효율 %.0f%%)\n' \
+            "$NP" "$TN" "$(awk -v a="$T1" -v b="$TN" 'BEGIN{print a/b}')" \
+            "$(awk -v a="$T1" -v b="$TN" -v n="$NP" 'BEGIN{print 100*a/b/n}')"
+    else
+        echo "  ${NP}코어    : ${TN}s  실패"
+    fi
+done
+echo "  (에너지 일치 확인)"
+grep -h 'FINAL SINGLE POINT ENERGY' s1.out p4.out p8.out 2>/dev/null | sed 's/^/    /'
+
+say "4. 기록"
+{ echo "OMPI_MCA_btl=$BTL"; [ -n "$EXTRA" ] && echo "EXTRA_LD=$EXTRA"; } > "$RUN_DIR/nurion/mpi_btl.txt"
+echo "MPI_OK=1" > "$RUN_DIR/nurion/mpi_status.txt"
+cat "$RUN_DIR/nurion/mpi_btl.txt" | sed 's/^/  /'
+echo "  MPI_OK=1"
+echo
+echo "run_task.sh 가 pilot_env.sh 를 source 한 뒤 이 값으로 덮어쓴다."
+echo "다음: qsub nurion/pilot.pbs"

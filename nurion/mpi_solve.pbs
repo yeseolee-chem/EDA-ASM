@@ -1,0 +1,281 @@
+#!/bin/bash
+#PBS -V
+#PBS -N d1mpisolve
+#PBS -q normal
+#PBS -l select=1:ncpus=68:mpiprocs=1:ompthreads=68
+#PBS -l walltime=02:30:00
+#PBS -A etc
+#PBS -j oe
+#PBS -o /scratch/e1977a01/d1_run/nurion/mpi_solve.log
+# =====================================================================
+# ORCA 병렬 — SIGILL 의 출처를 가리고, 고칠 수 있으면 고친다.
+#
+#   cd /scratch/e1977a01/d1_run && qsub nurion/mpi_solve.pbs
+#   (끝나면) cat nurion/mpi_solve.log
+#
+# ── 확정된 것 (2026-10-03, node5778 = Xeon Phi 7250 KNL) ─────────────
+#   ISA: avx avx2 fma avx512f/cd/er/pf.  avx512bw/vl/dq 없음.
+#   vader BTL 은 libxpmem.so.0 이 없어 못 쓴다 → btl=self,tcp 로 우회.
+#   그 상태에서 MPI_Init + MPI_Allreduce(4 rank) 는 된다.
+#   orca_startup_mpi 는 뜬다 (자체가 SIGILL 은 아니다).
+#   그런데 ORCA %pal 4 를 돌리면 MPI 초기화를 넘긴 뒤 rank 하나가 SIGILL.
+#
+# ── 아직 모르는 것: 잘못된 명령이 어디서 나왔나 ────────────────────
+#   1차 시험의 Allreduce 는 원소 1개짜리였다. op/avx 는 원소가 적으면 스칼라
+#   꼬리 루프로만 처리하므로 벡터 경로를 타지 않는다 — 즉 op/avx 를 시험하지 못했다.
+#   여기서는 큰 배열로 타입·연산별로 따로 돌려 어느 것에서 죽는지 본다.
+#   8·16비트 정수 연산을 512비트로 하려면 AVX-512BW 가 필요한데 KNL 에는 없다.
+#
+#   그리고 커널 기록(dmesg 의 invalid opcode … in <파일>)과 glibc 의 역추적
+#   (libSegFault.so)으로 터진 .so 를 직접 지목한다.
+#     MPI 쪽(mca_op_avx, libmpi, libopen-pal …) → 환경변수나 재빌드로 고친다
+#     ORCA 쪽(orca_*, liborca_*)               → MPI 로는 못 고친다. 비AVX2 ORCA 필요
+#
+# 1차 판의 버그: trial() 안의 `set -e` 가 스크립트 전체에 errexit 를 켜서, 첫 실패에서
+# 잡이 통째로 끝났다. 이 판은 -e 를 어디서도 쓰지 않는다.
+# =====================================================================
+set -uo pipefail                       # -e 는 쓰지 않는다 (실패를 세는 스크립트다)
+RUN_DIR=/scratch/e1977a01/d1_run
+ENV_ROOT=/home01/e1977a01/d1_env
+SRC=$ENV_ROOT/src
+NEW=$ENV_ROOT/openmpi-4.1.8nx
+source "$RUN_DIR/nurion/env.sh"
+ORCA_DIR=$(dirname "$ORCA_BIN")
+W=/scratch/e1977a01/d1_scratch/mpi_solve; rm -rf "$W"; mkdir -p "$W"; cd "$W" || exit 1
+say() { echo; echo "===== $* ($(date +%H:%M:%S)) ====="; }
+WIN="$W/winner.txt"; rm -f "$WIN"
+
+export OMPI_MCA_btl=self,tcp           # vader 는 이 노드에서 못 연다 (확정)
+export OMPI_MCA_pml=ob1 OMPI_MCA_coll_hcoll_enable=0
+export OMPI_MCA_rmaps_base_oversubscribe=1 OMPI_MCA_btl_base_warn_component_unused=0
+SEGF=$(ls /usr/lib64/libSegFault.so /lib64/libSegFault.so 2>/dev/null | head -1)
+DMESG_OK=0; dmesg >/dev/null 2>&1 && DMESG_OK=1
+
+say "0. 노드"
+echo "  $(uname -n)   $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2)"
+printf '  ISA:'; for f in avx2 fma avx512f avx512cd avx512er avx512pf avx512bw avx512vl avx512dq; do
+    grep -qm1 " $f" /proc/cpuinfo && printf ' %s' "$f"; done; echo
+echo "  dmesg 읽기: $([ $DMESG_OK = 1 ] && echo 가능 || echo '막힘')   libSegFault: ${SEGF:-없음}"
+
+# 커널이 남긴 invalid opcode 줄 (호출 전 줄 수 이후만)
+dmesg_since() { [ $DMESG_OK = 1 ] || return 0; dmesg 2>/dev/null | tail -n +"$(( $1 + 1 ))" | grep -i 'invalid opcode' | head -3; }
+dmesg_n() { [ $DMESG_OK = 1 ] && dmesg 2>/dev/null | wc -l || echo 0; }
+
+# ── 1. MPI 만, 큰 배열로 — op/avx 의 벡터 경로를 실제로 태운다 ────────
+say "1. MPI 리듀스를 타입·연산별로 (원소 100,000개)"
+cat > red.c <<'C'
+#include <mpi.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#define N 100000
+static int R;
+#define STEP(name, buf, rbuf, cnt, type, op) do {                                   \
+    if (R == 0) { printf("  %-22s ", name); fflush(stdout); }                        \
+    MPI_Allreduce(buf, rbuf, cnt, type, op, MPI_COMM_WORLD);                        \
+    MPI_Barrier(MPI_COMM_WORLD);                                                     \
+    if (R == 0) { printf("ok\n"); fflush(stdout); } } while (0)
+int main(int argc, char **argv) {
+    MPI_Init(&argc, &argv);
+    MPI_Comm_rank(MPI_COMM_WORLD, &R);
+    double  *d  = malloc(N * 8), *dr  = malloc(N * 8);
+    float   *f  = malloc(N * 4), *fr  = malloc(N * 4);
+    int64_t *l  = malloc(N * 8), *lr  = malloc(N * 8);
+    int32_t *i  = malloc(N * 4), *ir  = malloc(N * 4);
+    int16_t *s  = malloc(N * 2), *sr  = malloc(N * 2);
+    int8_t  *b  = malloc(N),     *br  = malloc(N);
+    for (int k = 0; k < N; k++) { d[k] = f[k] = l[k] = i[k] = R + 1; s[k] = b[k] = 1; }
+    STEP("double SUM",  d, dr, N, MPI_DOUBLE,  MPI_SUM);
+    double dsum = dr[N - 1];                    /* 4 rank 이면 1+2+3+4 = 10 */
+    STEP("double MAX",  d, dr, N, MPI_DOUBLE,  MPI_MAX);
+    STEP("float  SUM",  f, fr, N, MPI_FLOAT,   MPI_SUM);
+    STEP("int64  SUM",  l, lr, N, MPI_INT64_T, MPI_SUM);
+    STEP("int32  SUM",  i, ir, N, MPI_INT32_T, MPI_SUM);
+    STEP("int32  BAND", i, ir, N, MPI_INT32_T, MPI_BAND);
+    STEP("int16  SUM  (BW 필요)", s, sr, N, MPI_INT16_T, MPI_SUM);
+    STEP("int8   SUM  (BW 필요)", b, br, N, MPI_INT8_T,  MPI_SUM);
+    STEP("int8   MAX  (BW 필요)", b, br, N, MPI_INT8_T,  MPI_MAX);
+    STEP("int8   BOR  (BW 필요)", b, br, N, MPI_INT8_T,  MPI_BOR);
+    if (R == 0) printf("  전부 통과 (double 합 %.0f, 4 rank 기대값 10)\n", dsum);
+    MPI_Finalize();
+    return 0;
+}
+C
+"$MPI_ROOT/bin/mpicc" -O2 -std=c99 red.c -o red 2> mpicc.err \
+  || { echo "  mpicc 실패:"; tail -6 mpicc.err | sed 's/^/    /'; }
+RED_PLAIN=9; RED_NOAVX=9
+if [ -x red ]; then
+    echo "  [op/avx 켬 — 기본값]"
+    n0=$(dmesg_n)
+    timeout 180 mpirun -np 4 ./red > red1.txt 2> red1.err; RED_PLAIN=$?
+    cat red1.txt
+    [ $RED_PLAIN -ne 0 ] && { grep -m2 -iE 'signal|illegal' red1.err | sed 's/^/    /'; dmesg_since "$n0" | sed 's/^/    dmesg: /'; }
+    echo "  [op/avx 끔 — OMPI_MCA_op=^avx]"
+    OMPI_MCA_op=^avx timeout 180 mpirun -np 4 ./red > red2.txt 2> red2.err; RED_NOAVX=$?
+    cat red2.txt
+    [ $RED_NOAVX -ne 0 ] && grep -m2 -iE 'signal|illegal' red2.err | sed 's/^/    /'
+fi
+if   [ $RED_PLAIN -ne 0 ] && [ $RED_NOAVX -eq 0 ]; then echo "  >>> op/avx 가 SIGILL 의 출처다. op=^avx 로 피한다."
+elif [ $RED_PLAIN -eq 0 ];                         then echo "  >>> MPI 리듀스는 전부 정상이다. op/avx 는 범인이 아니다."
+else                                                    echo "  >>> op/avx 를 꺼도 MPI 리듀스가 죽는다. OpenMPI 쪽 문제다."; fi
+
+# ── ORCA 한 번 ─────────────────────────────────────────────────────
+NPROC_INP() { printf '! HF STO-3G\n%%pal nprocs %s end\n* xyz 0 1\n H 0 0 0\n H 0 0 0.74\n*\n' "$1"; }
+printf '! HF STO-3G\n* xyz 0 1\n H 0 0 0\n H 0 0 0.74\n*\n' > s1.inp
+NPROC_INP 2 > n2.inp; NPROC_INP 4 > n4.inp; NPROC_INP 8 > n8.inp
+trial() {   # trial <태그> <inp> <설명> [기록할 환경 줄] — 환경은 호출 전에 export
+    local tag=$1 inp=$2 desc=$3 rec=${4:-} n0
+    printf '  %-36s ' "$desc"
+    rm -rf "$tag".* "$tag"_* 2>/dev/null; cp "$inp" "$tag.inp"
+    n0=$(dmesg_n)
+    timeout 600 "$ORCA_BIN" "$tag.inp" > "$tag.out" 2> "$tag.err"
+    if grep -q 'ORCA TERMINATED NORMALLY' "$tag.out"; then
+        echo "성공"
+        if [ -n "$rec" ] && [ ! -f "$WIN" ]; then printf '%b\n' "$rec" > "$WIN"; fi
+        return 0
+    fi
+    echo "실패  $(grep -m1 -ihE 'signal|illegal|error termination' "$tag.err" "$tag.out" 2>/dev/null | head -c 70)"
+    dmesg_since "$n0" | sed 's/^/      dmesg: /' | tee -a "$W/dmesg_hits.txt"
+    return 1
+}
+
+say "2. ORCA 병렬"
+trial c_ser s1.inp "직렬 (대조)"
+trial c_n4  n4.inp "nprocs 4, btl=self,tcp"  "OMPI_MCA_btl=self,tcp"
+( export OMPI_MCA_op=^avx; trial c_op4 n4.inp "nprocs 4, + op=^avx" "OMPI_MCA_btl=self,tcp\nOMPI_MCA_op=^avx" )
+( export OMPI_MCA_op=^avx; trial c_op8 n8.inp "nprocs 8, + op=^avx" "OMPI_MCA_btl=self,tcp\nOMPI_MCA_op=^avx" )
+( export OMPI_MCA_op=^avx; trial c_op2 n2.inp "nprocs 2, + op=^avx" "OMPI_MCA_btl=self,tcp\nOMPI_MCA_op=^avx" )
+( export OMPI_MCA_op=^avx OMPI_MCA_coll=^tuned,hcoll
+  trial c_coll n4.inp "nprocs 4, + op=^avx coll=^tuned" "OMPI_MCA_btl=self,tcp\nOMPI_MCA_op=^avx\nOMPI_MCA_coll=^tuned,hcoll" )
+
+# ── 3. 아직 실패면, 터진 .so 를 지목한다 ────────────────────────────
+FAULT_SIDE=unknown; FAULT_OBJ=""
+if [ ! -f "$WIN" ]; then
+    say "3. 어디서 터졌나 (역추적)"
+    if [ -n "$SEGF" ]; then
+        ( export LD_PRELOAD="$SEGF" SEGFAULT_SIGNALS="ill segv bus"
+          trial c_bt n4.inp "nprocs 4, 역추적 켬" )
+        # 역추적에서 libSegFault/libc 를 뺀 첫 프레임 = 잘못된 명령이 있던 곳
+        FAULT_OBJ=$(awk '/Backtrace:/{b=1;next} /Memory map:/{b=0} b' c_bt.err 2>/dev/null \
+                    | grep -v -iE 'libSegFault|libc[.-]|libpthread|\[0x0\]' | head -1)
+        echo "  역추적 첫 프레임: ${FAULT_OBJ:-못 얻음}"
+        awk '/Backtrace:/{b=1} /Memory map:/{exit} b' c_bt.err 2>/dev/null | head -12 | sed 's/^/    /'
+    fi
+    # dmesg 가 있으면 그쪽이 더 정확하다 ("... in mca_op_avx.so[...]")
+    if [ -s "$W/dmesg_hits.txt" ]; then
+        D_OBJ=$(grep -o ' in [^[]*' "$W/dmesg_hits.txt" | head -1 | sed 's/^ in //')
+        [ -n "$D_OBJ" ] && { FAULT_OBJ="$D_OBJ (dmesg)"; echo "  dmesg 가 지목한 파일: $D_OBJ"; }
+    fi
+    # 경로가 아니라 **파일 이름**으로 가른다. ORCA 설치 폴더 이름에 "openmpi418" 이
+    # 들어 있어서, 경로로 *openmpi* 를 보면 ORCA 자신의 프레임이 MPI 로 잘못 분류된다.
+    FAULT_BASE=$(printf '%s' "$FAULT_OBJ" | sed -E 's/ \(dmesg\)$//; s/\(.*//; s/\[.*//; s/[[:space:]].*//')
+    FAULT_BASE=$(basename "${FAULT_BASE:-none}")
+    echo "  터진 파일: $FAULT_BASE"
+    case "$FAULT_BASE" in
+        mca_*|libmpi*|libopen-pal*|libopen-rte*|libmca_*) FAULT_SIDE=mpi ;;
+        orca*|liborca*)                                  FAULT_SIDE=orca ;;
+    esac
+    echo "  판정: $(case $FAULT_SIDE in mpi) echo 'MPI 쪽 — 재빌드로 고칠 수 있다';;
+                                    orca) echo 'ORCA 쪽 — MPI 로는 못 고친다';;
+                                    *) echo '지목 못 함 — 재빌드를 시도해 본다';; esac)"
+fi
+
+# ── 4. MPI 쪽이거나 모르면 재빌드 (ORCA 쪽이면 건너뛴다) ──────────
+if [ ! -f "$WIN" ] && [ "$FAULT_SIDE" != orca ]; then
+    say "4. OpenMPI 재빌드 (op-avx 제거, --without-xpmem, CMA 켬)"
+    if [ -x "$NEW/bin/mpirun" ]; then
+        echo "  이미 있음: $("$NEW/bin/mpirun" --version 2>&1 | head -1)"
+    else
+        # install2 가 소스 트리 안에서 configure 했으므로 새로 푼다 (1차 재빌드 실패 원인)
+        rm -rf "$SRC/nxsrc"; mkdir -p "$SRC/nxsrc"
+        if tar -xjf "$SRC/openmpi-4.1.8.tar.bz2" -C "$SRC/nxsrc"; then
+            cd "$SRC/nxsrc/openmpi-4.1.8" && \
+            ./configure --prefix="$NEW" --enable-shared --disable-static \
+                --disable-mpi-fortran --disable-oshmem \
+                --without-xpmem --without-knem --enable-mca-no-build=op-avx \
+                --without-verbs --without-psm --without-psm2 --without-ofi --without-ucx \
+                > cfg.log 2>&1 && \
+            make -j 34 > make.log 2>&1 && \
+            make install > inst.log 2>&1 \
+              || { echo "  빌드 실패. 마지막 로그:"; tail -15 cfg.log make.log inst.log 2>/dev/null | tail -20; }
+            cd "$W" || exit 1
+        else
+            echo "  압축 풀기 실패"
+        fi
+    fi
+    if [ -x "$NEW/bin/mpirun" ]; then
+        echo "  $("$NEW/bin/mpirun" --version 2>&1 | head -1)"
+        echo "  op/avx: $(ls "$NEW/lib/openmpi/mca_op_avx.so" 2>/dev/null || echo '빠짐 (원하던 상태)')"
+        echo "  vader → xpmem: $(ldd "$NEW/lib/openmpi/mca_btl_vader.so" 2>&1 | grep -c xpmem) (0 이어야 한다)"
+        export PATH="$NEW/bin:$PATH" LD_LIBRARY_PATH="$NEW/lib:$ORCA_DIR:${LD_LIBRARY_PATH:-}" MPI_ROOT="$NEW"
+        ( export OMPI_MCA_btl=self,vader,tcp
+          trial d_v4 n4.inp "새 빌드, nprocs 4, vader" "OMPI_MCA_btl=self,vader,tcp" )
+        trial d_t4 n4.inp "새 빌드, nprocs 4, tcp" "OMPI_MCA_btl=self,tcp"
+        ( export OMPI_MCA_btl=self,vader,tcp
+          trial d_v8 n8.inp "새 빌드, nprocs 8, vader" "OMPI_MCA_btl=self,vader,tcp" )
+        if [ -f "$WIN" ]; then
+            python3 - "$RUN_DIR/config_run.yaml" "$NEW" <<'PY'
+import re, sys
+cfg, new = sys.argv[1], sys.argv[2]
+s = open(cfg).read()
+open(cfg, "w").write(re.sub(r"^mpi_root:.*$", f"mpi_root: {new}", s, flags=re.M))
+print("  config_run.yaml mpi_root →", new)
+PY
+            sed -i 's|openmpi-4\.1\.8\b|openmpi-4.1.8nx|g' "$RUN_DIR/nurion/env.sh"
+            echo "  env.sh → $NEW"
+        fi
+    fi
+fi
+
+# ── 5. 이겼으면 가속을 잰다 ────────────────────────────────────────
+if [ -f "$WIN" ]; then
+    say "5. 가속 측정 (벤젠 B3LYP D3BJ def2-TZVP SP)"
+    echo "  환경:"; sed 's/^/    /' "$WIN"
+    set -a; . "$WIN"; set +a
+    [ -z "${OMPI_MCA_btl:-}" ] && unset OMPI_MCA_btl
+    cat > benz.xyz <<'XYZ'
+12
+
+C   1.390000   0.000000  0.000000
+C   0.695000   1.203800  0.000000
+C  -0.695000   1.203800  0.000000
+C  -1.390000   0.000000  0.000000
+C  -0.695000  -1.203800  0.000000
+C   0.695000  -1.203800  0.000000
+H   2.480000   0.000000  0.000000
+H   1.240000   2.147800  0.000000
+H  -1.240000   2.147800  0.000000
+H  -2.480000   0.000000  0.000000
+H  -1.240000  -2.147800  0.000000
+H   1.240000  -2.147800  0.000000
+XYZ
+    hdr='! B3LYP D3BJ def2-TZVP TightSCF NoSym'
+    timed() { local t0 t1; t0=$(date +%s); timeout 1800 "$ORCA_BIN" "$1.inp" > "$1.out" 2> "$1.err"; t1=$(date +%s); echo $((t1 - t0)); }
+    { echo "$hdr"; echo '%maxcore 3500'; echo '* xyzfile 0 1 benz.xyz'; } > b1.inp
+    T1=$(timed b1); echo "  직렬  : ${T1}s $(grep -q 'TERMINATED NORMALLY' b1.out && echo OK || echo 실패)"
+    for NP in 4 8; do
+        { echo "$hdr"; echo "%pal nprocs $NP end"; echo '%maxcore 3500'; echo '* xyzfile 0 1 benz.xyz'; } > "b$NP.inp"
+        TN=$(timed "b$NP")
+        if grep -q 'ORCA TERMINATED NORMALLY' "b$NP.out" && [ "$TN" -gt 0 ]; then
+            printf '  %d코어 : %ss  가속 %.2fx  효율 %.0f%%\n' "$NP" "$TN" \
+              "$(awk -v a="$T1" -v b="$TN" 'BEGIN{print a/b}')" \
+              "$(awk -v a="$T1" -v b="$TN" -v n="$NP" 'BEGIN{print 100*a/b/n}')"
+        else printf '  %d코어 : 실패\n' "$NP"; fi
+    done
+    echo "  에너지 일치:"; grep -h 'FINAL SINGLE POINT ENERGY' b1.out b4.out b8.out 2>/dev/null | sed 's/^/    /'
+fi
+
+say "결론"
+if [ -f "$WIN" ]; then
+    cp "$WIN" "$RUN_DIR/nurion/mpi_btl.txt"
+    echo "MPI_OK=1" > "$RUN_DIR/nurion/mpi_status.txt"
+    echo "  병렬 된다. nurion/mpi_btl.txt:"; sed 's/^/    /' "$RUN_DIR/nurion/mpi_btl.txt"
+    echo "  다음: qsub nurion/pilot.pbs"
+else
+    echo "MPI_OK=0" > "$RUN_DIR/nurion/mpi_status.txt"; rm -f "$RUN_DIR/nurion/mpi_btl.txt"
+    echo "  병렬로 되는 길을 못 찾았다. MPI_OK=0."
+    [ "$FAULT_SIDE" = orca ] && echo "  잘못된 명령은 ORCA 자신의 코드에 있다 → ORCA 비AVX2 빌드가 필요하다."
+    echo "  파일럿은 12건×1코어로 돌 수 있다 (SP 단계는 MPI 무관, TS 단계만 느리다)."
+fi
+echo
+echo "작업 폴더: $W"

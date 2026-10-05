@@ -1,0 +1,46 @@
+node node0934   gcc 10.2.0   gfortran 10.2.0
+
+===== 0. 빌드 (16:54:17) =====
+  Open MPI: 4.1.8
+  Fort mpif.h: yes (all)
+  Fort mpif.h profiling: yes
+  op/avx: 빠짐 (원하던 상태)
+  vader 의 xpmem 의존: 0 (0 이어야 한다)
+
+===== 1. MPI_Type_match_size — 이번 오류를 직접 (17:35:10) =====
+  REAL 4      ok
+  REAL 8      ok
+  INTEGER 4   ok
+  INTEGER 8   ok
+  COMPLEX 16  ok
+  → 통과
+
+===== 2. 큰 배열 리듀스 (op-avx 없이) (17:35:11) =====
+  double/int64/int16/int8 리듀스 ok (합 10, 기대 10)
+  → 통과
+
+===== 3. ORCA — SMD + Freq / Opt (autodE 머리줄 그대로) (17:35:12) =====
+  btl=self,vader,tcp  Freq+SMD  4코어  성공 (44s)
+  btl=self,vader,tcp  Freq+SMD  8코어  성공 (63s)
+  btl=self,vader,tcp  Opt+SMD   4코어  성공 (185s)
+  → 통과: btl=self,vader,tcp
+
+===== 4. 실제 반응물 (C4H9NOSi, 16원자) SMD 단일점 — 1/4/8 코어 (17:40:04) =====
+  8코어 :    84s  OK
+  4코어 :    95s  OK
+  1코어 :   273s  OK
+  4코어 가속 2.87x  효율 72%
+  8코어 가속 3.25x  효율 41%
+  에너지 일치:
+    FINAL SINGLE POINT ENERGY      -576.786874749514
+    FINAL SINGLE POINT ENERGY      -576.786874749514
+    FINAL SINGLE POINT ENERGY      -576.786874749514
+
+===== 결론 (17:47:36) =====
+  config_run.yaml mpi_root → /home01/e1977a01/d1_env/openmpi-4.1.8f
+  env.sh: 12:export ORCA_BIN=/home01/e1977a01/orca_6_1_1_linux_x86-64_shared_openmpi418_avx2/orca
+  env.sh: 13:export MPI_ROOT=/home01/e1977a01/d1_env/openmpi-4.1.8f
+  env.sh: 14:export PATH=/home01/e1977a01/d1_env/venv/bin:/home01/e1977a01/d1_env/openmpi-4.1.8f/bin:/home01/e1977a01/d1_env/xtb-6.7.1/bin:/home01/e1977a01/orca_6_1_1_linux_x86-64_shared_openmpi418_avx2:$PATH
+  env.sh: 15:export LD_LIBRARY_PATH=/home01/e1977a01/d1_env/openmpi-4.1.8f/lib:/home01/e1977a01/orca_6_1_1_linux_x86-64_shared_openmpi418_avx2:${LD_LIBRARY_PATH:-}
+  MPI_OK=1, mpi_btl.txt: OMPI_MCA_btl=self,vader,tcp  (op-avx 는 빌드에서 뺐으므로 op 설정 불필요)
+작업 폴더: /scratch/e1977a01/d1_scratch/mpi_fortran
