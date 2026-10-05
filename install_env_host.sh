@@ -43,8 +43,8 @@ for m in need:
 import autode as ade
 print(f"  autodE     {ade.__version__}")
 assert ade.__version__ == "1.4.5", f"autodE 버전이 1.4.5 가 아니다: {ade.__version__}"
-for ext in ("cconf_gen", "ade_dihedrals", "ade_rb_opt"):
-    importlib.import_module(f"autode.ext.{ext}" if not ext.startswith("ade_") else ext)
+for ext in ("cconf_gen", "ade_dihedrals", "ade_rb_opt"):   # autodE 1.4.5 는 맨 위 이름으로 부른다 (conf_gen.py: from cconf_gen import v)
+    importlib.import_module(ext)
     print(f"  확장 {ext} import OK")
 print(f"  ORCA available: {ade.methods.ORCA().is_available}")
 print(f"  XTB  available: {ade.methods.XTB().is_available}")
