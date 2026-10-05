@@ -597,6 +597,8 @@ def hold_rule(cfg: dict, qdir: Path, classes: dict[str, str], tasks_path: Path |
       A. 탐침 3행이 모두 끝나면: ok ≤ 1 → 우선순위 2·3 보류 · ok ≥ 2 → 우선순위 2 를 풀고 ($Q/max_priority=2) 3 은 B 를 기다린다.
       B. (A 에서 3 을 보류하지 않았으면) T02935 가 끝나면: no_ts → 우선순위 3 보류 · 아니면 3 도 푼다 ($Q/max_priority=3).
     보류한 행은 작업 목록(run.tasks_file)에서 tasks_held.csv 로 옮긴다. 결정은 $Q/hold_decision.json 에 한 번만 적는다."""
+    if (cfg.get("run") or {}).get("hold_rule") is False:
+        return "보류 규칙 꺼짐 (2026-10-05 사용자 결정: 11,596건을 한 번에) — 아무것도 옮기지 않는다"
     dec = qdir / "hold_decision.json"
     d = json.loads(dec.read_text()) if dec.is_file() else {}
     tf = tasks_path or HERE / ((cfg.get("run") or {}).get("tasks_file") or "tasks.csv")

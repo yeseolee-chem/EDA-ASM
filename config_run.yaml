@@ -92,21 +92,29 @@ run:
                                 # run (exit 3) rather than fall back to /scratch trees when local_trees is set.
   quota_files_frac: 0.85        # new claims stop when files used + in-flight growth would pass this share of the limit
   interim_stop_kills: false     # §9.4 as written: an interim STOP only stops new claims (running calculations finish); true would also write STOP_NOW
-  long_pool:                    # long queue (120 h, 30 jobs per user): largest rows + parked rows, outside the 48 h generations.
-    enabled: false              # decide after the canary's C6 (are 25-30 heavy-atom rows longer than 48 h?)
+  long_pool:                    # long queue (120 h, 30 jobs per user) — user arrangement 2026-10-05: all 11,596 rows at once
+    enabled: true
+    select: cy_d                # carbonyl ylide D skeletons (slowest-risk class) + parked; per size band (run.bands slots)
     jobs: 30
-    slots: 8
+    slots: 8                    # (only for the old "largest" selection)
+    risk: 2.0                   # sizing: predicted hours x risk (T02894 took 2x the model)
+    fill_h: 100                 # predicted hours per slot to fill (walltime 120)
     walltime_h: 120
-  tasks_file: tasks_m1.csv      # SPEC_D1_FIX1 §8: stage 1 only (bundle tasks.csv is not edited); priorities 0-3 per §9
-  max_priority_start: 1         # §9: priority 2-3 (carbonyl ylides) wait for the hold rule ($Q/max_priority)
-  long_priority: 3              # FIX1 §9 priority 3 (D-skeleton carbonyl ylides, slowest): only the long pool (120 h) takes them
+  tasks_file: tasks_all.csv     # user decision 2026-10-05: all 11,596 rows at once (overrides FIX1 §8 stage-1-only and the §9 hold);
+                                # tasks.csv - T02935 with pred_h (make_tasks_all.py), largest first
+  max_priority_start: null      # no priority gate (tasks.csv priority = attachment stage 1-4)
+  hold_rule: false              # FIX1 §9 hold rule off (user decision 2026-10-05) — it would hold stages 2-3 by their priority value
+  fill_h: 36                    # each 48 h job gets ~36 h of predicted work per slot (x1.3 still fits); slots take the largest first
+  pred_margin: 1.3              # a slot claims a row only if pred_h / speed x margin fits in the time left
+  long_priority: null           # (stage-1 plan used 3) — FIX1 §9 priority 3 (D-skeleton carbonyl ylides, slowest): only the long pool (120 h) takes them
                                 # ($Q/long_prio; KNL normal and SKL skip them). main_submit.sh topup sends them to -q long.
   skl_pool:                     # SKL (norm_skl: Xeon Gold 6148, 40 cores, 187 GB; ~6x KNL per process — results/HW_REPORT_skl.md)
     enabled: true               # the largest rows of a generation (by heavy atoms) go here; KNL normal skips them ($Q/skl.list)
     jobs: 5                     # norm_skl max_run 5 per user
     slots: 5                    # 40 cores / 8
     ncpus: 40
-    rows: 150                   # 2026-10-05 plan: top 150 of stage-1 priority 0-1 (~16 h on 25 SKL slots, model)
+    speed: 5.5                  # SKL / KNL per process (HW_REPORT: 6.4x single, 5.9x at 8 processes)
+    rows: 150                   # (used only without pred_h; with pred_h the SKL share is jobs x slots x fill_h x speed)                   # 2026-10-05 plan: top 150 of stage-1 priority 0-1 (~16 h on 25 SKL slots, model)
     walltime_h: 48
   ledger_dir: /home01/e1977a01/d1_ledger            # harvest ledger (not purged): what is finished, where it went
   outbox_dir: /scratch/e1977a01/d1_scratch/outbox   # bundles of finished rows for the user to move off the server

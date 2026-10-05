@@ -460,10 +460,12 @@ def cmd_plan(a, cfg, qdir: Path) -> int:
     ld = LG.ledger_dir(cfg) if not a.ledger else Path(a.ledger)
     man = {r["job_id"]: r for r in csv.DictReader(open(a.manifest))}
     rem = remaining(cfg, qdir, Path(a.tasks), ld)
+    fill_h = float(run.get("fill_h") or 0)          # 2026-10-05: 잡마다 칸 × fill_h 시간의 예상 일을 채운다 (tasks 의 pred_h)
     per = []
     for b in bands:
         ids = [t for t in rem if b["min"] <= int(man[t["job_id"]]["n_heavy"]) <= b["max"]]
-        per.append({**b, "n": len(ids)})
+        work = sum(float(t.get("pred_h") or 0) for t in ids)
+        per.append({**b, "n": len(ids), "work": work})
     n_rem = sum(p["n"] for p in per)
     lost = len(rem) - n_rem
     if lost:
@@ -478,6 +480,8 @@ def cmd_plan(a, cfg, qdir: Path) -> int:
         mode, M = "all", 10 ** 6                             # 상한이 묶지 않는다 (worker 는 순번 확인도 건너뛴다)
         for p in per:
             p["workers"] = math.ceil(p["n"] / p["slots"]) if p["n"] else 0
+            if fill_h > 0 and p["work"] > 0:                 # 칸마다 fill_h 시간어치 (칸이 큰 것부터 차례로 잡는다)
+                p["workers"] = min(p["workers"], max(1, math.ceil(p["work"] / (p["slots"] * fill_h))))
     else:
         mode, M = "limited", max(budget, 0)
         # 노드를 구간별 남은 반응 비율로 나눈다. 구간마다 칸 합이 M 의 그 몫이 되게.
@@ -502,9 +506,12 @@ def cmd_plan(a, cfg, qdir: Path) -> int:
     print(f"세대 {a.gen} 계획: 남은 반응 {n_rem:,}건 · 방식 {mode} "
           f"({'모두 한꺼번에' if mode == 'all' else f'파일 한도로 동시 {M:,}건'}) · 노드 {total}개"
           f"{f' (동시 실행 한도 {MAX_RUN} 넘는 {total - MAX_RUN}개는 큐에서 기다렸다 시작)' if total > MAX_RUN else ''}")
-    print(f"  /scratch 파일 {f_used:,} / {f_lim:,} · 반응당 최대 증가 {growth:,}개로 셈")
+    print(f"  /scratch 파일 {f_used:,} / {f_lim:,} · 반응당 최대 증가 {growth:,}개로 셈"
+          + (f" · 칸마다 예상 {fill_h:g}시간을 채움 (pred_h)" if fill_h > 0 else ""))
     for p in per:
-        print(f"  무거운 원자 {p['min']:>2}–{p['max']:<3} 남은 {p['n']:>6,}건 · 노드 {p['workers']:>4} × 칸 {p['slots']} × {nc}코어")
+        per_slot = p["work"] / (p["workers"] * p["slots"]) if p["workers"] else 0
+        print(f"  무거운 원자 {p['min']:>2}–{p['max']:<3} 남은 {p['n']:>6,}건 · 노드 {p['workers']:>4} × 칸 {p['slots']} × {nc}코어"
+              + (f" · 예상 {p['work']:>8,.0f} 칸시간 (칸당 {per_slot:.1f} h)" if p["work"] else ""))
     return 0
 
 
@@ -512,6 +519,8 @@ def cmd_sklplan(a, cfg, qdir: Path) -> int:
     """SKL 풀 계획 (norm_skl): 남은 반응 중 무거운 원자 수가 큰 것부터 run.skl_pool.rows 건 → $Q/skl.list · $Q/skl/tasks.csv.
     이미 skl.list 에 있고 안 끝난 행은 그대로 둔다. normal 계획(remaining)은 이 목록을 뺀다."""
     sp = (cfg.get("run") or {}).get("skl_pool") or {}
+    fill_h = float((cfg.get("run") or {}).get("fill_h") or 0)
+    speed = float(sp.get("speed", 5.5))
     want = int(a.rows or sp.get("rows", 150))
     ld = LG.ledger_dir(cfg) if not a.ledger else Path(a.ledger)
     man = {r["job_id"]: r for r in csv.DictReader(open(a.manifest))}
@@ -520,13 +529,26 @@ def cmd_sklplan(a, cfg, qdir: Path) -> int:
     rem = [t for t in rem if t["task_id"] not in long_l]
     keep = read_list(qdir / "skl.list") & {t["task_id"] for t in rem}
     nh = lambda t: int(man[t["job_id"]]["n_heavy"])
-    rest = sorted((t for t in rem if t["task_id"] not in keep), key=lambda t: -nh(t))
-    chosen = [t for t in rem if t["task_id"] in keep] + rest[:max(0, want - len(keep))]
-    chosen.sort(key=lambda t: -nh(t))
+    pr = lambda t: float(t.get("pred_h") or 0)
+    if fill_h > 0 and any(pr(t) for t in rem):         # 용량: 잡 × 칸 × fill_h × 속도 (KNL 칸시간으로)
+        cap = int(sp.get("jobs", 5)) * int(sp.get("slots", 5)) * fill_h * speed
+        rest = sorted((t for t in rem if t["task_id"] not in keep), key=lambda t: -pr(t))
+        chosen = [t for t in rem if t["task_id"] in keep]; acc = sum(pr(t) for t in chosen)
+        for t in rest:
+            if acc + pr(t) > cap:
+                break
+            chosen.append(t); acc += pr(t)
+        chosen.sort(key=lambda t: -pr(t))
+    else:
+        rest = sorted((t for t in rem if t["task_id"] not in keep), key=lambda t: -nh(t))
+        chosen = [t for t in rem if t["task_id"] in keep] + rest[:max(0, want - len(keep))]
+        chosen.sort(key=lambda t: -nh(t))
+    cset = {t["task_id"] for t in chosen}
+    help_rows = sorted((t for t in rem if t["task_id"] not in cset), key=lambda t: -pr(t))   # 다 끝내면 남은 행을 돕는다
     sdir = qdir / "skl"; sdir.mkdir(parents=True, exist_ok=True)
     fields = list(chosen[0].keys()) if chosen else ["task_id", "exp", "priority", "type", "job_id", "stages", "arg"]
     with open(sdir / "tasks.csv.tmp", "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=fields, lineterminator="\n"); w.writeheader(); w.writerows(chosen)
+        w = csv.DictWriter(f, fieldnames=fields, lineterminator="\n"); w.writeheader(); w.writerows(chosen + help_rows)
     os.replace(sdir / "tasks.csv.tmp", sdir / "tasks.csv")
     (qdir / "skl.list.tmp").write_text("".join(t["task_id"] + "\n" for t in chosen))
     os.replace(qdir / "skl.list.tmp", qdir / "skl.list")
@@ -534,8 +556,69 @@ def cmd_sklplan(a, cfg, qdir: Path) -> int:
     need = min(jobs, math.ceil(len(chosen) / slots)) if chosen else 0
     (sdir / "plan.tsv").write_text(f"rows\tslots\tjobs\n{len(chosen)}\t{slots}\t{need}\n")
     hv = [nh(t) for t in chosen]
-    print(f"SKL 풀 계획: {len(chosen)}행 (이어 받는 것 {len(keep)}) · 무거운 원자 {min(hv) if hv else '-'}–{max(hv) if hv else '-'} · "
-          f"잡 {need}개 × {slots}칸 (norm_skl)")
+    print(f"SKL 풀 계획: 예약 {len(chosen)}행 (이어 받는 것 {len(keep)}) · 무거운 원자 {min(hv) if hv else '-'}–{max(hv) if hv else '-'} · "
+          f"예상 {sum(pr(t) for t in chosen):,.0f} KNL 칸시간 (SKL 로 ÷{speed:g}) · 잡 {need}개 × {slots}칸 (norm_skl) · 끝내면 남은 행 {len(help_rows):,}건을 돕는다")
+    return 0
+
+
+CY_D = {"D", "Dp", "DppC", "DppT"}
+
+
+def longplan_cyd(a, cfg, qdir: Path) -> int:
+    """long 풀 (2026-10-05 사용자 배치): 카르보닐 일라이드 D 골격(가장 오래 걸릴 위험) + parked + 예전 long 목록의 안 끝난 행을
+    크기 구간별 long 잡으로 (칸 수는 run.bands 그대로 — 메모리). 잡 수 = ⌈구간 예상 × risk / (칸 × fill_h)⌉, 합은 jobs 한도 안.
+    long/tasks.csv = 예약 행(큰 것부터) 뒤에 남은 행(SKL 목록 제외, 큰 것부터) — 예약분을 다 끝낸 long 잡이 남은 것을 거둔다."""
+    run = cfg.get("run") or {}; lp = run.get("long_pool") or {}
+    bands = run.get("bands") or [{"min": 0, "max": 999, "slots": 8}]
+    nc = int(run.get("nc", 8)); jmax = int(lp.get("jobs", 30)) - int(a.alive_long or 0)
+    fill = float(lp.get("fill_h", 100)); risk = float(lp.get("risk", 2.0))
+    ld = LG.ledger_dir(cfg) if not a.ledger else Path(a.ledger)
+    man = {r["job_id"]: r for r in csv.DictReader(open(a.manifest))}
+    allt = {t["task_id"]: t for t in csv.DictReader(open(a.tasks))}
+    rem = remaining(cfg, qdir, Path(a.tasks), ld, include_long=True)
+    skl = read_list(qdir / "skl.list")
+    fin = set(LG.load_harvested(ld)) if ld.is_dir() else set()
+    for d in ("done", "failed"):
+        if (qdir / d).is_dir():
+            fin |= set(os.listdir(qdir / d))
+    parked = [t for t in (sorted(os.listdir(qdir / "parked")) if (qdir / "parked").is_dir() else []) if t in allt and t not in fin]
+    keep = [t for t in sorted(read_list(qdir / "long.list")) if t in allt and t not in fin]
+    cyd = [t["task_id"] for t in rem if man[t["job_id"]].get("dipole") == "carbonyl ylide" and man[t["job_id"]].get("skeleton") in CY_D]
+    sel = [t for t in dict.fromkeys(keep + parked + cyd) if t not in skl]
+    pr = lambda tid: float(allt[tid].get("pred_h") or 0)
+    sel.sort(key=lambda tid: -pr(tid))
+    sset = set(sel)
+    fallback = sorted((t["task_id"] for t in rem if t["task_id"] not in sset and t["task_id"] not in skl), key=lambda tid: -pr(tid))
+    per = []
+    for bd in bands:
+        ids = [tid for tid in sel if bd["min"] <= int(man[allt[tid]["job_id"]]["n_heavy"]) <= bd["max"]]
+        work = sum(pr(t) for t in ids) * risk
+        per.append({**bd, "n": len(ids), "work": work, "workers": (max(1, math.ceil(work / (bd["slots"] * fill))) if ids else 0)})
+    tot = sum(p["workers"] for p in per)
+    if tot > jmax > 0:                                   # 한도 안으로 줄인다 (행이 있는 구간은 1개 이상)
+        sc = jmax / tot
+        for p in per:
+            p["workers"] = max(1 if p["n"] else 0, int(p["workers"] * sc))
+        while sum(p["workers"] for p in per) > jmax:
+            max(per, key=lambda p: p["workers"])["workers"] -= 1
+    if jmax <= 0:
+        for p in per:
+            p["workers"] = 0
+    ldir = qdir / "long"; ldir.mkdir(parents=True, exist_ok=True)
+    fields = list(next(iter(allt.values())).keys())
+    with open(ldir / "tasks.csv.tmp", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=fields, lineterminator="\n"); w.writeheader()
+        for tid in sel + fallback:
+            w.writerow(allt[tid])
+    os.replace(ldir / "tasks.csv.tmp", ldir / "tasks.csv")
+    (qdir / "long.list.tmp").write_text("".join(f"{t}\n" for t in sel)); os.replace(qdir / "long.list.tmp", qdir / "long.list")
+    (ldir / "plan.tsv").write_text("size_min\tsize_max\tslots\tnc\tn_tasks\tworkers\n" + "".join(
+        f"{p['min']}\t{p['max']}\t{p['slots']}\t{nc}\t{p['n']}\t{p['workers']}\n" for p in per))
+    print(f"long 풀 계획 (카르보닐 일라이드 D 골격 {len(cyd)} · parked {len(parked)} · 예전 목록 {len(keep)}): 예약 {len(sel)}행 · "
+          f"long 잡 {sum(p['workers'] for p in per)}개 (한도 {jmax}) · 예약분을 끝내면 남은 행 {len(fallback):,}건을 거둔다")
+    for p in per:
+        if p["n"]:
+            print(f"  무거운 원자 {p['min']:>2}–{p['max']:<3} {p['n']:>5}행 · 예상 ×{risk:g} {p['work']:>7,.0f} 칸시간 · long 잡 {p['workers']:>2} × 칸 {p['slots']}")
     return 0
 
 
@@ -543,6 +626,8 @@ def cmd_longplan(a, cfg, qdir: Path) -> int:
     """long 풀 계획: long 목록 = (예전 long 목록 중 안 끝난 것) + parked 전부 + 가장 큰 분자부터 남은 칸만큼.
     $Q/long/tasks.csv · $Q/long.list (원자적), $Q/long/plan.tsv (낼 잡 수). 살아 있는 long 잡이 쥔 반응도 목록에 남는다."""
     lp = (cfg.get("run") or {}).get("long_pool") or {}
+    if lp.get("select") == "cy_d" and a.prio is None:
+        return longplan_cyd(a, cfg, qdir)
     jobs, slots = int(a.jobs or lp.get("jobs", 30)), int(a.slots or lp.get("slots", 8))
     alive_long = int(a.alive_long or 0)
     ld = LG.ledger_dir(cfg) if not a.ledger else Path(a.ledger)
@@ -579,7 +664,8 @@ def cmd_longplan(a, cfg, qdir: Path) -> int:
     free = [t for t in order if t not in held]                  # 살아 있는 long 잡이 이미 쥔 것은 빼고 센다
     want = min(jobs - alive_long, math.ceil(len(free) / slots)) if free else 0
     want = max(want, 0)
-    (ldir / "plan.tsv").write_text(f"slots\tn_tasks\tworkers\n{slots}\t{len(free)}\t{want}\n")
+    (ldir / "plan.tsv").write_text(f"size_min\tsize_max\tslots\tnc\tn_tasks\tworkers\n0\t999\t{slots}\t"
+                                   f"{int((cfg.get('run') or {}).get('nc', 8))}\t{len(free)}\t{want}\n")
     nh = [int(man[by_id[t]["job_id"]]["n_heavy"]) for t in order]
     print(f"long 풀: 목록 {len(order)}건 (parked {len(parked)} · 예전 목록 {len(keep)}) · 무거운 원자 "
           f"{min(nh) if nh else '-'}–{max(nh) if nh else '-'} · 아직 안 잡힌 {len(free)}건 → long 잡 {want}개 "

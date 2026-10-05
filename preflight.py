@@ -200,6 +200,12 @@ def main() -> int:
         pr = [int(t["priority"]) for t in T]
         if main_tasks.name == "tasks.csv":
             check("tasks 11,596행 · 우선순위 순", len(T) == 11596 and pr == sorted(pr), f"{len(T)} 행")
+        elif main_tasks.name == "tasks_all.csv":   # 2026-10-05 사용자 결정: 11,596행 전부 한 번에 (FIX1 §8 · §9 를 덮어씀)
+            r = subprocess.run([sys.executable, str(HERE / "make_tasks_all.py"), "--check", "--out", str(main_tasks)],
+                               capture_output=True, text=True)
+            check("tasks_all.csv: tasks.csv − T02935 · pred_h 큰 것부터 (make_tasks_all.py --check)", r.returncode == 0,
+                  r.stdout.strip())
+            check("보류 규칙 꺼짐 (tasks.csv 의 우선순위 = 부착 단계)", (cfg.get("run") or {}).get("hold_rule") is False)
         else:   # SPEC_D1_FIX1 §8 · §9: tasks_m1.csv
             r = subprocess.run([sys.executable, str(HERE / "make_tasks_m1.py"), "--check", "--out", str(main_tasks)],
                                capture_output=True, text=True)

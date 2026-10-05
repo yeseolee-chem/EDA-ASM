@@ -93,6 +93,8 @@ IDLE_TRIES=${IDLE_TRIES:-$(( (STALE_AGE_S + 120 + IDLE_WAIT_S - 1) / IDLE_WAIT_S
 PROGRESS_EVERY_S=${PROGRESS_EVERY_S:-600}    # 반응 폴더의 진척(.progress)을 적는 간격
 WATCH_S=${WATCH_S:-120}                 # 하트비트(workers/<잡>.alive) · 노드 상태 기록 간격
 INTERIM_FIRST=${INTERIM_FIRST:-300}; INTERIM_EVERY=${INTERIM_EVERY:-2000}    # §9.4
+SPEED=${SPEED:-1}                       # 이 노드의 속도 (KNL = 1, SKL ≈ 5.5 — config run.skl_pool.speed)
+PRED_MARGIN=${PRED_MARGIN:-$(cfgget "['run'].get('pred_margin', 1.3)")}   # pred_h / SPEED × 이 값이 남은 시간보다 길면 잡지 않는다
 INTERIM_EARLY=${INTERIM_EARLY:-10}      # SPEC_D1_FIX1 §8: 끝난 작업 10건에서 초기 점검 한 번 (0 이면 하지 않는다)
 INTERIM_LOCK_STALE_S=${INTERIM_LOCK_STALE_S:-10800}
 INTERIM_WAIT_S=${INTERIM_WAIT_S:-900}; INTERIM_POLL_S=${INTERIM_POLL_S:-20}
@@ -239,7 +241,8 @@ candidates() {   # $1 = 이 칸이 이미 해 본 task 목록 파일
     # long 풀은 TASKS 가 곧 long 목록이고, parked 반응도 맡는다.
     local tried=$1
     awk -F, -v smin="$SIZE_MIN" -v smax="$SIZE_MAX" -v qd="$Q" -v tried="$tried" -v nh="$Q/n_heavy.tsv" \
-        -v hv="$Q/harvested.list" -v pool="$POOL" -v ll="$Q/long.list" -v sl="$Q/skl.list" -v mp="$(cat "$Q/max_priority" 2>/dev/null)" -v lp="$(cat "$Q/long_prio" 2>/dev/null)" '
+        -v hv="$Q/harvested.list" -v pool="$POOL" -v ll="$Q/long.list" -v sl="$Q/skl.list" -v mp="$(cat "$Q/max_priority" 2>/dev/null)" -v lp="$(cat "$Q/long_prio" 2>/dev/null)" \
+        -v remh="$(( (DEADLINE - SAFETY_S - $(date +%s)) / 60 ))" -v spd="$SPEED" -v mg="$PRED_MARGIN" '
         BEGIN {
             while ((("ls " qd "/done")   | getline x) > 0) skip[x] = 1
             while ((("ls " qd "/failed") | getline x) > 0) skip[x] = 1
@@ -258,6 +261,7 @@ candidates() {   # $1 = 이 칸이 이미 해 본 task 목록 파일
             t = $1; if (t in skip) next
             if (mp ~ /^[0-9]+$/ && ($3 + 0) > (mp + 0)) next     # FIX1 §9: 보류 판정 전의 우선순위 2·3
             if (pool != "long" && lp ~ /^[0-9]+$/ && ($3 + 0) == (lp + 0)) next   # long 전용 우선순위 (run.long_priority)
+            if (($8 + 0) > 0 && ($8 / spd) * mg * 60 > remh) next  # 남은 시간 안에 못 끝낼 행은 잡지 않는다 (pred_h, 분 단위)
             h = (($5) in heavy) ? heavy[$5] : -1
             if (h >= 0 && (h < smin || h > smax)) next
             print t, $5, $6, ((t in held) ? 1 : 0)

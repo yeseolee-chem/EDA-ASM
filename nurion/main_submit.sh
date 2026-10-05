@@ -109,8 +109,8 @@ backup_code() {   # 코드·설정·표를 /home01 에도 둔다 (/scratch 는 1
 LONG_ON=$(cfg_run long_pool "{}" | "$PY" -c "import sys,ast; d=ast.literal_eval(sys.stdin.read() or '{}'); print(1 if isinstance(d, dict) and d.get('enabled') else 0)" 2>/dev/null || echo 0)
 LONG_WALL_H=$(cfg_run long_pool "{}" | "$PY" -c "import sys,ast; d=ast.literal_eval(sys.stdin.read() or '{}'); print(int((d or {}).get('walltime_h', 120)))" 2>/dev/null || echo 120)
 long_jobs() { my_jobs | awk '$2 == "d1L"'; }
-SKL=$(cfg_run skl_pool "{}" | "$PY" -c "import sys,ast; d=ast.literal_eval(sys.stdin.read() or '{}') or {}; print(1 if d.get('enabled') else 0, int(d.get('ncpus', 40)), int(d.get('slots', 5)), int(d.get('walltime_h', 48)))" 2>/dev/null || echo "0 40 5 48")
-read -r SKL_ON SKL_NCPUS SKL_SLOTS SKL_WALL_H <<< "$SKL"
+SKL=$(cfg_run skl_pool "{}" | "$PY" -c "import sys,ast; d=ast.literal_eval(sys.stdin.read() or '{}') or {}; print(1 if d.get('enabled') else 0, int(d.get('ncpus', 40)), int(d.get('slots', 5)), int(d.get('walltime_h', 48)), float(d.get('speed', 5.5)))" 2>/dev/null || echo "0 40 5 48 5.5")
+read -r SKL_ON SKL_NCPUS SKL_SLOTS SKL_WALL_H SKL_SPEED <<< "$SKL"
 skl_jobs() { my_jobs | awk '$2 == "d1S"'; }
 
 submit_skl() {   # $1 = 세대. skl/plan.tsv 의 jobs 만큼 d1S 잡 (-q norm_skl, 40코어, 5칸). 기록: gen/<세대>/skl_jobs.tsv
@@ -121,7 +121,7 @@ submit_skl() {   # $1 = 세대. skl/plan.tsv 의 jobs 만큼 d1S 잡 (-q norm_sk
     have=$(wc -l < "$Q/gen/$gen/skl_jobs.tsv")
     for (( i = have; i < want; i++ )); do
         out=$("$QSUB" -N d1S -q norm_skl -l "select=1:ncpus=$SKL_NCPUS:mpiprocs=1:ompthreads=$SKL_NCPUS" -l "walltime=${SKL_WALL_H}:00:00" \
-              -v "GEN=$gen,POOL=skl,SLOTS=$slots,NC=$NC_CFG,WALL_H=$SKL_WALL_H,SIZE_MIN=0,SIZE_MAX=999,TASKS=$Q/skl/tasks.csv" \
+              -v "GEN=$gen,POOL=skl,SLOTS=$slots,NC=$NC_CFG,WALL_H=$SKL_WALL_H,SIZE_MIN=0,SIZE_MAX=999,SPEED=$SKL_SPEED,TASKS=$Q/skl/tasks.csv" \
               "$WORKER_PBS" 2>&1)
         if [[ "$out" =~ ^[0-9]+\. ]]; then
             printf '%s\t%s\n' "${out%%.*}" "$(date -Is)" >> "$Q/gen/$gen/skl_jobs.tsv"
@@ -138,33 +138,35 @@ submit_skl() {   # $1 = 세대. skl/plan.tsv 의 jobs 만큼 d1S 잡 (-q norm_sk
     echo "  SKL 잡 제출 $sub 개 (모두 $want 개, $rows 행)"
 }
 
-submit_long() {   # long/plan.tsv 의 workers 만큼 d1L 잡 (-q long). 기록: gen/L/jobs.tsv
-    local pl="$Q/long/plan.tsv" slots want i out sub=0 fails=0
+submit_long() {   # long/plan.tsv 의 구간마다 workers 만큼 d1L 잡 (-q long, 구간 칸 수). 기록: gen/L/jobs.tsv
+    local pl="$Q/long/plan.tsv" lo hi slots nc ntask want have i out sub=0 fails=0
     [ -f "$pl" ] || { echo "long 계획이 없다: $pl"; return 1; }
-    read -r slots _ want < <(awk -F'\t' 'NR==2{print $1, $2, $3}' "$pl")
     mkdir -p "$Q/gen/L"; touch "$Q/gen/L/jobs.tsv"
-    for (( i = 0; i < want; i++ )); do
-        out=$("$QSUB" -N d1L -q long -l "walltime=${LONG_WALL_H}:00:00" \
-              -v "GEN=L,POOL=long,SLOTS=$slots,NC=$NC_CFG,WALL_H=$LONG_WALL_H,SIZE_MIN=0,SIZE_MAX=999,TASKS=$Q/long/tasks.csv" \
-              "$WORKER_PBS" 2>&1)
-        if [[ "$out" =~ ^[0-9]+\. ]]; then
-            printf '%s\t%s\n' "${out%%.*}" "$(date -Is)" >> "$Q/gen/L/jobs.tsv"
-            echo "$(date -Is) long d1L slots=$slots $out" >> "$Q/submissions.log"
-            sub=$((sub+1)); fails=0
-        else
-            fails=$((fails+1)); echo "  long qsub 실패 ($fails): $out"
-            echo "$(date -Is) long d1L 실패: $out" >> "$Q/submissions.log"
-            [ $fails -ge 3 ] && { echo "  long qsub 이 3번 연달아 실패 — 멈춘다 (이번에 $sub 개). 나중에: /bin/bash nurion/main_submit.sh long"; return 1; }
-            sleep 10; i=$((i-1))
-        fi
-        sleep "${QSUB_PAUSE:-0.3}"
-    done
+    while IFS=$'\t' read -r lo hi slots nc ntask want; do
+        [ "$lo" = size_min ] && continue
+        for (( i = 0; i < want; i++ )); do
+            out=$("$QSUB" -N d1L -q long -l "walltime=${LONG_WALL_H}:00:00" \
+                  -v "GEN=L,POOL=long,SLOTS=$slots,NC=$nc,WALL_H=$LONG_WALL_H,SIZE_MIN=$lo,SIZE_MAX=$hi,TASKS=$Q/long/tasks.csv" \
+                  "$WORKER_PBS" 2>&1)
+            if [[ "$out" =~ ^[0-9]+\. ]]; then
+                printf '%s\t%s\t%s\t%s\n' "${out%%.*}" "$lo" "$hi" "$(date -Is)" >> "$Q/gen/L/jobs.tsv"
+                echo "$(date -Is) long d1L size=$lo-$hi slots=$slots $out" >> "$Q/submissions.log"
+                sub=$((sub+1)); fails=0
+            else
+                fails=$((fails+1)); echo "  long qsub 실패 ($fails): $out"
+                echo "$(date -Is) long d1L 실패: $out" >> "$Q/submissions.log"
+                [ $fails -ge 3 ] && { echo "  long qsub 이 3번 연달아 실패 — 멈춘다 (이번에 $sub 개). 나중에: /bin/bash nurion/main_submit.sh long"; return 1; }
+                sleep 10; i=$((i-1))
+            fi
+            sleep "${QSUB_PAUSE:-0.3}"
+        done
+    done < <(tac "$pl")
     echo "  long 잡 제출 $sub 개"
 }
 
 plan_and_submit_long() {
     local alive; alive=$(long_jobs | grep -c . || true)
-    "$PY" cycle_tools.py longplan --config "$CONFIG" --alive-long "$alive" || return 1
+    "$PY" cycle_tools.py longplan --config "$CONFIG" --tasks "$TASKS_FILE" --alive-long "$alive" || return 1
     submit_long
 }
 
