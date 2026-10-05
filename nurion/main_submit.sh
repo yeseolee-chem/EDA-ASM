@@ -264,6 +264,7 @@ status)
     echo "  long 전용 우선순위 $(cat "$Q/long_prio" 2>/dev/null || echo 없음) · 보충 잡 $(cat "$Q/gen/$g/topup_jobs.tsv" 2>/dev/null | wc -l)개"
     echo "  우선순위 상한 $(cat "$Q/max_priority" 2>/dev/null || echo 없음) · 보류 판정 $( [ -f "$Q/hold_decision.json" ] && echo 적용됨 || echo '대기 (탐침 3행 + T02935)')"
     [ -f "$Q/STOP" ] && { echo "  ⚠ STOP:"; sed 's/^/    /' "$Q/STOP"; }
+    [ -f "$Q/STOP_PENDING" ] && { echo "  ⚠ STOP_PENDING (중간 점검이 찾은 조건 — 사람이 판단, 멈추려면 stop):"; tail -6 "$Q/STOP_PENDING" | sed 's/^/    /'; }
     [ -f "$Q/STOP_NOW" ] && echo "  ⚠ STOP_NOW 있음 (도는 계산도 멈춤)"
     ls "$Q"/log/badnode.* >/dev/null 2>&1 && echo "  ⚠ 차단된 노드: $(ls "$Q"/log/badnode.* | sed 's/.*badnode\.//' | tr '\n' ' ')"
     show_outbox

@@ -884,9 +884,12 @@ def main() -> int:
         if qdir is not None:
             print(hold_rule(cfg, qdir, {r["job_id"]: r["class"] for r in rows if r["job_id"] in PROBES + (T35,)}))
         if hits:
-            write_stop(qdir or (Path(cfg["scratch"]) / "queue"), cfg,
-                       f"중간 점검 {k} ({time.strftime('%F %T')}):\n" + "\n".join(hits) + "\n")
-            print("STOP 조건 감지 — $Q/STOP 생성:")
+            # 2026-10-06 사용자 결정: 중간 점검은 STOP 을 쓰지 않고 STOP_PENDING 에 사유만 남긴다 (사람이 보고 stop 을 친다).
+            # 큰 것부터 도는 배치에서는 첫 구간이 빨리 실패한 행 위주라 ok 비율이 거짓으로 걸리고, STOP 이면 칸이 저절로 멈춘다.
+            qd = qdir or (Path(cfg["scratch"]) / "queue")
+            with open(qd / "STOP_PENDING", "a") as f:
+                f.write(f"중간 점검 {k} ({time.strftime('%F %T')}):\n" + "\n".join(hits) + "\n")
+            print("STOP 조건 감지 — $Q/STOP_PENDING 에 적음 (STOP 은 사람이 판단):")
             for h in hits:
                 print("  -", h)
         return 0

@@ -31,7 +31,7 @@ MAN = list(csv.DictReader(open(HERE / "d1_manifest.csv")))
 # 입체 행 = 불일치가 생길 수 있는 행: 입체 중심 2개 이상 (stereo_result.json, 없으면 생성물 SMILES 의 @)
 SIB = [m["job_id"] for m in MAN if ar.n_stereocentres(None, m["product_smiles"]) >= 2]
 NOSIB = [m["job_id"] for m in MAN if ar.n_stereocentres(None, m["product_smiles"]) < 2]
-REAL_LABEL = json.loads(Path("/scratch/e1977a01/d1_scratch/jobs/T00879/label.json").read_text())
+REAL_LABEL = json.loads((Path(__file__).resolve().parent / "data" / "T00879_label.json").read_text())   # 파일럿 T00879 의 실제 라벨 (거두어 간 뒤 시험 자료로 둠)
 
 
 class World:
