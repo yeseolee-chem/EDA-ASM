@@ -150,3 +150,54 @@ tmpfs                                          tmpfs    85G  5.0G   80G   6% /
 ## 기준 계산: C0020 TS 구조, B3LYP-D3BJ/def2-SVP 단일점 (1프로세스 · 8프로세스)
 
 - 구조: /scratch/e1977a01/d1_scratch/jobs_pilot_v1/C0020/ts.xyz (25 원자, 전하 0, 다중도 1)
+- 1프로세스: 벽시계 1062 s · TOTAL RUN TIME: 0 days 0 hours 17 minutes 41 seconds 758 msec
+
+8프로세스 계산 도중 (45 s 뒤) 배치 — ps -eo pid,psr,pcpu,comm | grep orca:
+```
+12414  29  0.5 orca
+12851  46  101 orca_leanscf_mp
+12852   2  101 orca_leanscf_mp
+12853   4  101 orca_leanscf_mp
+12854  42  101 orca_leanscf_mp
+12855  12  101 orca_leanscf_mp
+12856  67  101 orca_leanscf_mp
+12857  66  101 orca_leanscf_mp
+12858  36  101 orca_leanscf_mp
+```
+- /proc/loadavg: 4.86 2.43 12.27 9/900 13022
+- 서로 다른 코어(psr) 수: 8
+
+- 8프로세스: 벽시계 167 s (도중 관찰 포함) · TOTAL RUN TIME: 0 days 0 hours 2 minutes 47 seconds 514 msec
+- 8프로세스 확인:            *        Program running with 8 parallel MPI-processes     *
+
+단계별 시간표 (sp_1.out, TIMINGS):
+```
+Timings for individual modules:
+
+Sum of individual times          ...     1060.961 sec (=  17.683 min)
+Startup calculation              ...       22.902 sec (=   0.382 min)   2.2 %
+SCF iterations                   ...     1037.499 sec (=  17.292 min)  97.8 %
+Property calculations            ...        0.560 sec (=   0.009 min)   0.1 %
+                             ****ORCA TERMINATED NORMALLY****
+TOTAL RUN TIME: 0 days 0 hours 17 minutes 41 seconds 758 msec
+```
+- sp_1: FINAL SINGLE POINT ENERGY      -622.399810014580
+
+단계별 시간표 (sp_8.out, TIMINGS):
+```
+Timings for individual modules:
+
+Sum of individual times          ...      165.552 sec (=   2.759 min)
+Startup calculation              ...       10.965 sec (=   0.183 min)   6.6 %
+SCF iterations                   ...      152.620 sec (=   2.544 min)  92.2 %
+Property calculations            ...        1.967 sec (=   0.033 min)   1.2 %
+                             ****ORCA TERMINATED NORMALLY****
+TOTAL RUN TIME: 0 days 0 hours 2 minutes 47 seconds 514 msec
+```
+- sp_8: FINAL SINGLE POINT ENERGY      -622.399810014580
+
+## 판단에 쓸 것 (설정은 바꾸지 않는다 — 바꿀 것이 보이면 제안만)
+
+- 코어당 스레드 1: 할당 68 은 물리 코어
+- 8프로세스 / 1프로세스 시간 비: 위 TOTAL RUN TIME 두 줄로 (8배에 가까울수록 병렬 효율이 좋다)
+- 출력 사본: /scratch/e1977a01/d1_scratch/hw_diag/24044386/

@@ -61,23 +61,30 @@ python3 "$PILOT/tests/xtb_scan_format.py" && ok "xtb 출력 형식" || bad "xtb 
 step "5. Si 원소 표 (스펙 §4.4)"
 python3 - "$REPO" <<'PY'
 import re, sys, pathlib
+from pathlib import Path
 repo = pathlib.Path(sys.argv[1]); bad = []
-targets = ["analysis/espley_xtb_repro/fragmenter.py",
-           "analysis/b3lyp_full/build_strategy/graph/fragmenter.py",
-           "label_true/scripts/_common.py"]
-for t in targets:
+# 원 spec §4.4 의 세 곳. fragmenter.py 두 개는 COV 와 Z 표가 있고, _common.py 에는 COV 표만 있다 (Z 표가 없다).
+targets = {"analysis/espley_xtb_repro/fragmenter.py": ("COV", "Z"),
+           "analysis/b3lyp_full/build_strategy/graph/fragmenter.py": ("COV", "Z"),
+           "label_true/scripts/_common.py": ("COV",)}
+for t, tables in targets.items():
     p = repo / t
     if not p.is_file(): bad.append(f"{t}: 파일 없음"); continue
     s = p.read_text()
-    if not re.search(r'"Si"\s*:\s*1\.11', s): bad.append(f"{t}: COV 에 Si 1.11 없음")
-    if not re.search(r'"Si"\s*:\s*14', s):    bad.append(f"{t}: Z 에 Si 14 없음")
-# 빠뜨린 곳이 더 있는지
+    if "COV" in tables and not re.search(r'"Si"\s*:\s*1\.11', s): bad.append(f"{t}: COV 에 Si 1.11 없음")
+    if "Z" in tables and not re.search(r'"Si"\s*:\s*14', s):        bad.append(f"{t}: Z 에 Si 14 없음")
+# 빠뜨린 곳이 더 있는지: D1 사슬이 쓰는 폴더 안이면 실패, 밖(다른 분석 코드)이면 참고로만 적는다
 import subprocess
+chain = ("D1_build/d1_autode_pilot/", "label_true/scripts/", "analysis/espley_xtb_repro/", "analysis/b3lyp_full/build_strategy/")
 hits = subprocess.run(["grep", "-rl", '"Br": 1.20', str(repo)], capture_output=True, text=True).stdout.split()
 for h in hits:
     s = open(h).read()
-    if '"Si"' not in s: bad.append(f"{h}: COV 표에 Si 없음 (grep 로 발견)")
-print("\n".join(bad) if bad else "Si 표 OK")
+    if '"Si"' in s:
+        continue
+    rel = str(Path(h).relative_to(repo))
+    if rel.startswith(chain): bad.append(f"{rel}: COV 표에 Si 없음 (D1 사슬이 쓰는 폴더)")
+    else: print(f"참고: {rel} 의 COV 표에 Si 없음 — D1 사슬이 쓰지 않는 코드라 실패로 세지 않는다")
+print("\n".join(bad) if bad else "Si 표 OK (원 spec §4.4 의 세 곳)")
 sys.exit(1 if bad else 0)
 PY
 [ $? -eq 0 ] && ok "Si 원소 표" || bad "Si 원소 표"

@@ -51,7 +51,7 @@ print(f"  XTB  available: {ade.methods.XTB().is_available}")
 assert ade.methods.ORCA().is_available and ade.methods.XTB().is_available
 PY
     say "ORCA 버전 줄"; "$ORCA" --version 2>/dev/null | head -2 || "$ORCA" 2>&1 | grep -m1 -i version || true
-    say "xtb 버전 줄"; "$XTB" --version 2>&1 | head -3
+    say "xtb 버전 줄"; "$XTB" --version 2>&1 | head -3 || true    # head 가 먼저 닫으면 xtb 가 SIGPIPE — set -o pipefail 에서 실패로 세지 않는다
     say "검증 끝"
 }
 
