@@ -137,7 +137,7 @@ start_worker() {   # $1 = 잡 번호, 나머지 = 추가 환경
       env "$@" CONFIG="$T/config.yaml" TASKS="$T/tasks.csv" MANIFEST="$RUN_DIR/d1_manifest.csv" \
           RUN_TASK="$T/bin/fake_run_task.sh" PACK="$PACKER" VERIFY_PY="$T/bin/fake_verify.py" \
           QSTAT="$T/bin/qstat" LFS="${LFS_BIN:-$T/bin/lfs}" D1_PY=python3 RESULTS_DIR="${RESULTS:-$T/results}" \
-          SLOTS=${SLOTS:-4} NC=1 WALL_H=48 GEN=${GEN:-1} SAFETY_H=0 HEARTBEAT_S=1 QUOTA_WAIT_S=1 QUOTA_CACHE_S=1 WATCH_S=1 \
+          SLOTS=${SLOTS:-4} NC=${NC:-1} WALL_H=48 GEN=${GEN:-1} SAFETY_H=0 HEARTBEAT_S=1 QUOTA_WAIT_S=1 QUOTA_CACHE_S=1 WATCH_S=1 \
           IDLE_WAIT_S=1 KILL_GRACE_S=1 SLOT_STAGGER_S=0.3 INTERIM_FIRST=10 INTERIM_EVERY=10 INTERIM_LOCK_STALE_S=15 \
           INTERIM_POLL_S=1 PROGRESS_EVERY_S=1 \
           setsid bash -c 'echo $$ > "$1"; exec bash "$2"' _ "$T/pid_$n" "$WORKER" ) &
@@ -337,7 +337,7 @@ RESULTS="$T/not_a_dir/results" start_worker 901
 wait_workers 240
 chk "10.done 없음 (실패를 통과로 적지 않음)" "[ ! -e $Q/interim/10.done ]"
 chk "실패 횟수 기록 ≥ 3" "[ \$(cat $Q/interim/10.fails 2>/dev/null || echo 0) -ge 3 ]"
-chk "STOP: 중간 점검 실패" "[ -f $Q/STOP ] && grep -q '중간 점검 10 이 3번 실패' $Q/STOP"
+chk "STOP: 중간 점검 실패" "[ -f $Q/STOP ] && grep -qE '중간 점검 (early10|10) 이 3번 실패' $Q/STOP"
 chk "잠금이 남지 않음" "[ ! -e $Q/interim/running ]"
 
 echo; echo "=== J. 거두기 ==="
@@ -384,7 +384,7 @@ chk "--final: 라벨 $(( nd - 1 ))건 (TS 없음 1건 제외)" "python3 -c \"imp
 
 echo; echo "=== L. FIX1 §2 · §9: 코어 수가 다르면 돌지 않음 · 우선순위 상한 ==="
 reset_queue
-start_worker 901 NC=2
+NC=2 start_worker 901
 wait_workers 30
 chk "NC=2 ≠ cpus_per_task 1 → claim 0 · 'cores mismatch'" "[ \$(count $Q/claims) -eq 0 ] && [ ! -s $T/runlog ] && grep -q 'cores mismatch: SLURM_CPUS_PER_TASK=2' $(WLOG 901)"
 reset_queue
