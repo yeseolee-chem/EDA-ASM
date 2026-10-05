@@ -782,7 +782,7 @@ def main() -> int:
         p2b = None if d0x is None else bool(d0x.get("pass"))
         p2bs = {True: "PASS", False: "FAIL", None: "대기"}[p2b]
         print(f"P2b D0 대조 EDA 8코어 (§4.2) : {p2bs}")
-        print("P7 비용                      : 사용자 결정 — 1단계까지만 진행 (SPEC_D1_FIX1 §8)")
+        print("P7 비용                      : 사용자 결정 — 11,596건 전부 한 번에 (2026-10-05, FIX1 §8 의 1단계만을 덮어씀)")
         verdict = all((p3, p4, p5, p6)) and p6b is True and bool(p2) and p1 is True and p2b is True
         if verdict:
             print("\n파일럿 종합: 본실험(1단계)으로 간다")
@@ -810,7 +810,7 @@ def main() -> int:
                f"| P4 D1 ok ≥ 7/10 | {p4s} | D1 ok {d1_ok}, 진행 중 {d1_open} |",
                f"| P5 라벨 게이트 | {st(p5)} | 라벨 {n_lab}건, gate_label {gl}건 (독립 검사 포함) |",
                f"| P6 입체 · 형제 쌍 | {st(p6a)} / {'PASS' if p6b else ('FAIL' if p6b is False else '대기')} | {p6s} |",
-               "| P7 비용 | 사용자 결정 | **1단계까지만 진행 (SPEC_D1_FIX1 §8)** — 비용이 원 spec §11 예상의 약 8–12배 |",
+               "| P7 비용 | 사용자 결정 | **11,596건 전부 한 번에 (2026-10-05)** — FIX1 §8 의 1단계만 · §9 보류를 덮어씀. 비용은 원 spec §11 예상의 약 8–12배 |",
                "", "## 비용 (SPEC_D1_FIX1 §1 — 사용자 쪽 재계산, 점유 코어시간, sp 는 단계 사이 시간 간격)", "",
                "| job | 원자 수 | ts | ref | sp | 합 |", "|---|---|---|---|---|---|"]
         f1 = lambda v: "–" if v is None else f"{v:.1f}"
