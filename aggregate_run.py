@@ -345,8 +345,9 @@ def window_bounds(threshold: int, first: int = INTERIM_FIRST, every: int = INTER
 
 # §9.4 같은 사유 pipeline 셈에서 뺄 것 — 원인이 밝혀진 분자별 실패 (2026-10-06 07:40 사용자 결정).
 #   (사유 앞부분, dipole_smiles, 근거). 행은 실패(pipeline)로 그대로 기록하고 RUN_REPORT · RETRIES 에 적는다.
-STOP_EXEMPT = (("autodE exception: NoConformers", "[CH2-][N+](C)=CBr",
-                "Br 아조메틴 일라이드: xtb 최적화에서 일라이드의 결합 구조가 바뀌어 배좌가 남지 않는다 (T01367 등, 24행)"),)
+STOP_EXEMPT = tuple(("autodE exception: NoConformers", f"[CH2-][N+](C)=C{x}",
+                      f"α-{x} 아조메틴 일라이드: xtb 최적화에서 일라이드의 결합 구조가 바뀌어 배좌가 남지 않는다 "
+                      f"(Br: T01367 · T01368 · T01505, Cl: T01510 에서 확인 — 할로젠 일라이드 3종 72행)") for x in ("Br", "Cl", "F"))
 _EXEMPT_IDS: dict[str, set[str]] | None = None
 
 
