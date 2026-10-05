@@ -82,3 +82,7 @@ timing.tsv, 표시 파일 mtime, /home01/e1977a01/.bash_history, 세션 기록. 
   → FIX1 §3: run_env.sh 의 run_stage 가 단계 시작 때 attempts.tsv 에 한 줄을 쓴다.
 - sp 행: 파일럿 때의 run_task.sh 가 run_sp 를 run_stage 밖에서 불렀다 (`if [ "$cmd" = "RUN_SP" ]; then run_sp "$JOB"`).
   → 이제 sp 도 run_stage 로 부른다 (끝난 행마다 ts · stereo · ref · inputs · sp · label 여섯 행).
+2026-10-06T07:20:42+0900 T05174 ts
+  사유: autodE exception: CouldNotGetProperty: 
+  노드: cpu0088
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)

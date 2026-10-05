@@ -547,6 +547,12 @@ def initial_check(cfg: dict, man: dict, qdir: Path, n: int, out: Path) -> int:
     ft = finish_times(qdir)
     order = sorted((t, tid) for tid, t in ft.items() if tid not in pilot)
     if len(order) < n:
+        # 아직: 실패가 아니다. 이 판을 돌리는 worker 는 rc≠0 을 실패로 세어 3번이면 STOP 을 쓴다 (2026-10-06 07:24 거짓 STOP).
+        # worker 는 바꾸지 않는다 (지문 → 잔재 규칙). 대신 실패 횟수를 -1 로 두어 worker 가 더한 값이 0 이 되게 한다.
+        try:
+            (qdir / "interim" / f"early{n}.fails").write_text("-1\n")
+        except OSError:
+            pass
         print(f"초기 점검: 새로 끝난 작업 {len(order)}건 < {n} — 아직"); return 3
     jobs = Path(cfg["scratch"]) / "jobs"
     qs = queue_states(qdir)
