@@ -49,7 +49,7 @@ QSTAT=${QSTAT:-qstat}; QSUB=${QSUB:-qsub}; LFS=${LFS:-lfs}
 PREFLIGHT=${D1_PREFLIGHT:-"$PY $RUN_DIR/preflight.py"}
 WORKER_PBS=${D1_WORKER_PBS:-$RUN_DIR/nurion/worker.pbs}
 WALL_H=${WALL_H:-48}
-NAMES="d1w d1c d1v"                               # 이 세대 방식의 worker 잡 이름 (본실험 · 카나리아 · D0 대조 재계산)
+NAMES="d1w d1c d1v d1S"                           # 이 세대 방식의 worker 잡 이름 (본실험 · 카나리아 · D0 대조 재계산 · SKL 풀)
 TASKS_FILE=$RUN_DIR/$(cfg_run tasks_file tasks.csv)   # SPEC_D1_FIX1 §8: tasks_m1.csv (1단계)
 NC_CFG=$(cfg_run nc 8)                                # 반응당 코어 (= cpus_per_task, worker 가 검사한다)
 MAXP0=$(cfg_run max_priority_start "")                # 보류 판정 전 우선순위 상한
@@ -106,6 +106,34 @@ backup_code() {   # 코드·설정·표를 /home01 에도 둔다 (/scratch 는 1
 LONG_ON=$(cfg_run long_pool "{}" | "$PY" -c "import sys,ast; d=ast.literal_eval(sys.stdin.read() or '{}'); print(1 if isinstance(d, dict) and d.get('enabled') else 0)" 2>/dev/null || echo 0)
 LONG_WALL_H=$(cfg_run long_pool "{}" | "$PY" -c "import sys,ast; d=ast.literal_eval(sys.stdin.read() or '{}'); print(int((d or {}).get('walltime_h', 120)))" 2>/dev/null || echo 120)
 long_jobs() { my_jobs | awk '$2 == "d1L"'; }
+SKL=$(cfg_run skl_pool "{}" | "$PY" -c "import sys,ast; d=ast.literal_eval(sys.stdin.read() or '{}') or {}; print(1 if d.get('enabled') else 0, int(d.get('ncpus', 40)), int(d.get('slots', 5)), int(d.get('walltime_h', 48)))" 2>/dev/null || echo "0 40 5 48")
+read -r SKL_ON SKL_NCPUS SKL_SLOTS SKL_WALL_H <<< "$SKL"
+skl_jobs() { my_jobs | awk '$2 == "d1S"'; }
+
+submit_skl() {   # $1 = 세대. skl/plan.tsv 의 jobs 만큼 d1S 잡 (-q norm_skl, 40코어, 5칸). 기록: gen/<세대>/skl_jobs.tsv
+    local gen=$1 pl="$Q/skl/plan.tsv" rows slots want have i out sub=0 fails=0
+    [ -f "$pl" ] || { echo "SKL 계획이 없다: $pl"; return 1; }
+    read -r rows slots want < <(awk -F'\t' 'NR==2{print $1, $2, $3}' "$pl")
+    touch "$Q/gen/$gen/skl_jobs.tsv"
+    have=$(wc -l < "$Q/gen/$gen/skl_jobs.tsv")
+    for (( i = have; i < want; i++ )); do
+        out=$("$QSUB" -N d1S -q norm_skl -l "select=1:ncpus=$SKL_NCPUS:mpiprocs=1:ompthreads=$SKL_NCPUS" -l "walltime=${SKL_WALL_H}:00:00" \
+              -v "GEN=$gen,POOL=skl,SLOTS=$slots,NC=$NC_CFG,WALL_H=$SKL_WALL_H,SIZE_MIN=0,SIZE_MAX=999,TASKS=$Q/skl/tasks.csv" \
+              "$WORKER_PBS" 2>&1)
+        if [[ "$out" =~ ^[0-9]+\. ]]; then
+            printf '%s\t%s\n' "${out%%.*}" "$(date -Is)" >> "$Q/gen/$gen/skl_jobs.tsv"
+            echo "$(date -Is) gen=$gen d1S norm_skl slots=$slots $out" >> "$Q/submissions.log"
+            sub=$((sub+1)); fails=0
+        else
+            fails=$((fails+1)); echo "  SKL qsub 실패 ($fails): $out"
+            echo "$(date -Is) gen=$gen d1S 실패: $out" >> "$Q/submissions.log"
+            [ $fails -ge 3 ] && { echo "  SKL qsub 이 3번 연달아 실패 — 멈춘다 (이번에 $sub 개). 나머지는: /bin/bash nurion/main_submit.sh submit"; return 1; }
+            sleep 10; i=$((i-1))
+        fi
+        sleep "${QSUB_PAUSE:-0.3}"
+    done
+    echo "  SKL 잡 제출 $sub 개 (모두 $want 개, $rows 행)"
+}
 
 submit_long() {   # long/plan.tsv 의 workers 만큼 d1L 잡 (-q long). 기록: gen/L/jobs.tsv
     local pl="$Q/long/plan.tsv" slots want i out sub=0 fails=0
@@ -202,6 +230,7 @@ status)
         echo "  long 풀: $( [ "$LONG_ON" = 1 ] && echo 켜짐 || echo 꺼짐) · 목록 $(grep -c . "$Q/long.list" 2>/dev/null || echo 0)건 · d1L 잡 ${lj}개"
     fi
     echo "  S0: $( [ -f "$RUN_DIR/S0_REPORT.md" ] && tail -1 "$RUN_DIR/S0_REPORT.md" | sed 's/^## //' || echo '아직 없음 (qsub nurion/s0.pbs)') · D0 대조(§4.2): $( [ -f "$RESULTS/D0_RECHECK.json" ] && "$PY" -c "import json;print('PASS' if json.load(open('$RESULTS/D0_RECHECK.json'))['pass'] else 'FAIL')" || echo '아직 없음 (d0check)')"
+    [ "$SKL_ON" = 1 ] && echo "  SKL 풀: 목록 $(grep -c . "$Q/skl.list" 2>/dev/null || echo 0)건 · d1S 잡 $(skl_jobs 2>/dev/null | grep -c . || true)개 (R $(skl_jobs 2>/dev/null | awk '$3=="R"' | wc -l))"
     echo "  우선순위 상한 $(cat "$Q/max_priority" 2>/dev/null || echo 없음) · 보류 판정 $( [ -f "$Q/hold_decision.json" ] && echo 적용됨 || echo '대기 (탐침 3행 + T02935)')"
     [ -f "$Q/STOP" ] && { echo "  ⚠ STOP:"; sed 's/^/    /' "$Q/STOP"; }
     [ -f "$Q/STOP_NOW" ] && echo "  ⚠ STOP_NOW 있음 (도는 계산도 멈춤)"
@@ -305,10 +334,15 @@ cycle)
         echo "--- long 풀 (long 큐 ${LONG_WALL_H}시간)"
         plan_and_submit_long || { echo "long 풀 제출 실패 — normal 세대는 그대로 진행한다 (나중에: /bin/bash nurion/main_submit.sh long)"; }
     fi
+    if [ "$SKL_ON" = 1 ]; then                          # 가장 큰 행은 SKL 풀로 (normal 계획은 skl.list 를 뺀다)
+        echo "--- SKL 풀 (norm_skl, ${SKL_NCPUS}코어 × ${SKL_SLOTS}칸)"
+        "$PY" cycle_tools.py sklplan --config "$CONFIG" --tasks "$TASKS_FILE" || exit 1
+    fi
     "$PY" cycle_tools.py plan --config "$CONFIG" --gen "$n" --tasks "$TASKS_FILE" --other-jobs "$(my_jobs | wc -l)" || exit 1
     left=$(awk -F'\t' 'NR>1{s+=$5} END{print s+0}' "$Q/gen/$n/plan.tsv")
     [ "$left" -gt 0 ] || { echo "남은 반응이 없다 — 제출하지 않는다. 최종 집계: $D1_PY aggregate_run.py --final"; exit 0; }
     echo "$n" > "$Q/gen/current"
+    if [ "$SKL_ON" = 1 ]; then submit_skl "$n" || echo "  ⚠ SKL 잡을 다 내지 못했다 — 나중에: /bin/bash nurion/main_submit.sh submit"; fi
     echo "--- 세대 $n 제출"
     submit_plan "$n" d1w "$TASKS_FILE" || exit 1
     echo "다음: outbox 의 묶음을 옮기고(sha256sum -c), 이 세대의 잡이 모두 끝나면(최대 48시간) 다시 cycle"
@@ -318,7 +352,11 @@ submit)
     [ -f "$Q/STOP" ] && { echo "STOP 이 있다 — 제출하지 않는다"; exit 1; }
     $PREFLIGHT $( [ "$g" = 0 ] && echo "--canary $RUN_DIR/canary_tasks.csv --allow-pilot-running" ) \
         || { echo "점검 실패 — 제출하지 않는다"; exit 1; }
-    if [ "$g" = 0 ]; then submit_plan 0 d1c "$RUN_DIR/canary_tasks.csv" || exit 1; else submit_plan "$g" d1w "$TASKS_FILE" || exit 1; fi
+    if [ "$g" = 0 ]; then submit_plan 0 d1c "$RUN_DIR/canary_tasks.csv" || exit 1
+    else
+        [ "$SKL_ON" = 1 ] && [ -f "$Q/skl/plan.tsv" ] && { submit_skl "$g" || exit 1; }
+        submit_plan "$g" d1w "$TASKS_FILE" || exit 1
+    fi
     ;;
 long)
     [ "$LONG_ON" = 1 ] || { echo "config run.long_pool.enabled 가 꺼져 있다 — 켜려면 사용자 결정 뒤 config_run.yaml 을 고친다"; exit 1; }

@@ -11,6 +11,8 @@
   1  카르보닐 일라이드가 아닌 1단계 행 (2,362행)
   2  카르보닐 일라이드 중 골격 A, Ap, AppE, AppZ, B, Bp, C, Cp (탐침 제외 427행)
   3  카르보닐 일라이드 중 골격 D, Dp, DppC, DppT (파일럿 2행 제외 162행)
+우선순위 안에서는 무거운 원자 수가 큰 것부터 (같으면 tasks.csv 순서): 모두 한꺼번에 도는 세대에서 비슷한 크기가
+같은 노드에 모여 노드가 가장 느린 반응을 기다리는 시간이 줄고, 가장 오래 걸릴 반응이 가장 먼저 시작한다.
 """
 from __future__ import annotations
 
@@ -48,7 +50,8 @@ def build(tasks_path: Path, manifest_path: Path) -> tuple[list[str], list[dict],
         else:
             raise SystemExit(f"{t['job_id']}: 카르보닐 일라이드인데 골격 {m['skeleton']} 이 어느 묶음에도 없다")
         out[p].append(dict(t, priority=str(p)))
-    rows = [r for p in sorted(out) for r in out[p]]
+    nh = lambda r: int(man[r["job_id"]]["n_heavy"])
+    rows = [r for p in sorted(out) for r in sorted(out[p], key=lambda r: -nh(r))]   # sorted 는 안정 정렬 → 같으면 원래 순서
     counts = {p: len(v) for p, v in out.items()}
     return cols, rows, counts
 

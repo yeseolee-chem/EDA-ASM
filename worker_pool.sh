@@ -239,7 +239,7 @@ candidates() {   # $1 = 이 칸이 이미 해 본 task 목록 파일
     # long 풀은 TASKS 가 곧 long 목록이고, parked 반응도 맡는다.
     local tried=$1
     awk -F, -v smin="$SIZE_MIN" -v smax="$SIZE_MAX" -v qd="$Q" -v tried="$tried" -v nh="$Q/n_heavy.tsv" \
-        -v hv="$Q/harvested.list" -v pool="$POOL" -v ll="$Q/long.list" -v mp="$(cat "$Q/max_priority" 2>/dev/null)" '
+        -v hv="$Q/harvested.list" -v pool="$POOL" -v ll="$Q/long.list" -v sl="$Q/skl.list" -v mp="$(cat "$Q/max_priority" 2>/dev/null)" '
         BEGIN {
             while ((("ls " qd "/done")   | getline x) > 0) skip[x] = 1
             while ((("ls " qd "/failed") | getline x) > 0) skip[x] = 1
@@ -247,6 +247,8 @@ candidates() {   # $1 = 이 칸이 이미 해 본 task 목록 파일
                 while ((("ls " qd "/parked") | getline x) > 0) skip[x] = 1
                 while ((getline x < ll) > 0) skip[x] = 1
             }
+            if (pool != "skl")
+                while ((getline x < sl) > 0) skip[x] = 1               # SKL 풀(norm_skl)이 맡은 가장 큰 행
             while ((getline x < hv) > 0) skip[x] = 1
             while ((("ls " qd "/claims") | getline x) > 0) if (x !~ /\.takeover\./) held[x] = 1
             while ((getline x < tried) > 0) skip[x] = 1
