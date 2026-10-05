@@ -100,24 +100,26 @@ def main() -> int:
                 (q / f).unlink(missing_ok=True)
         ids = lambda p: [r["task_id"] for r in csv.DictReader(open(p))] if p.is_file() else []
 
+        mp = lambda: (q / "max_priority").read_text().strip() if (q / "max_priority").is_file() else None
         write_tasks()
-        msg = ar.hold_rule(cfg, q, {"T02373": "ok", "T02565": "no_ts", "T02741": "ok", "T02935": "pending"}, tf, hf)
-        chk("T02935 가 안 끝났으면 대기 (아무것도 바꾸지 않음)", "대기" in msg and not hf.exists() and not (q / "max_priority").exists(), msg)
+        msg = ar.hold_rule(cfg, q, {"T02373": "ok", "T02565": "pending", "T02741": "ok", "T02935": "pending"}, tf, hf)
+        chk("A: 탐침이 안 끝났으면 대기 (아무것도 바꾸지 않음)", "대기" in msg and not hf.exists() and mp() is None, msg)
 
-        msg = ar.hold_rule(cfg, q, {"T02373": "ok", "T02565": "no_ts", "T02741": "no_ts", "T02935": "ok"}, tf, hf)
-        chk("탐침 ok 1/3 → 우선순위 2·3 보류", ids(hf) == ["T00003", "T00004", "T00005"] and ids(tf)[-1] == "T00002", msg)
-        chk("  max_priority=3 · hold_decision.json", (q / "max_priority").read_text().strip() == "3" and (q / "hold_decision.json").is_file())
+        msg = ar.hold_rule(cfg, q, {"T02373": "ok", "T02565": "no_ts", "T02741": "no_ts", "T02935": "pending"}, tf, hf)
+        chk("A: 탐침 ok 1/3 → T02935 를 기다리지 않고 우선순위 2·3 보류", ids(hf) == ["T00003", "T00004", "T00005"] and ids(tf)[-1] == "T00002" and mp() == "3", msg)
         msg2 = ar.hold_rule(cfg, q, {"T02373": "ok", "T02565": "ok", "T02741": "ok", "T02935": "ok"}, tf, hf)
         chk("  한 번만 적용 (두 번째는 '이미 적용됨', 목록 그대로)", "이미 적용됨" in msg2 and len(ids(hf)) == 3, msg2)
 
         write_tasks()
+        msg = ar.hold_rule(cfg, q, {"T02373": "ok", "T02565": "ok", "T02741": "gate_ts", "T02935": "pending"}, tf, hf)
+        chk("A: 탐침 ok 2/3 → 우선순위 2 를 바로 풂 (max_priority=2), 3 은 T02935 대기", mp() == "2" and not ids(hf) and "B (T02935): 대기" in msg, msg)
         msg = ar.hold_rule(cfg, q, {"T02373": "ok", "T02565": "ok", "T02741": "gate_ts", "T02935": "no_ts"}, tf, hf)
-        chk("탐침 ok 2/3 + T02935 no_ts → 우선순위 3 만 보류", ids(hf) == ["T00005"] and "T00004" in ids(tf), msg)
+        chk("B: T02935 no_ts → 우선순위 3 만 보류 (max_priority=3)", ids(hf) == ["T00005"] and "T00004" in ids(tf) and mp() == "3", msg)
 
         write_tasks()
+        ar.hold_rule(cfg, q, {"T02373": "ok", "T02565": "ok", "T02741": "ok", "T02935": "pending"}, tf, hf)
         msg = ar.hold_rule(cfg, q, {"T02373": "ok", "T02565": "ok", "T02741": "ok", "T02935": "stereo_mismatch"}, tf, hf)
-        chk("탐침 ok 3/3 + T02935 no_ts 아님 → 보류 없음, 모두 풀림", ids(hf) == [] and len(ids(tf)) == 8
-            and (q / "max_priority").read_text().strip() == "3", msg)
+        chk("A+B: 탐침 ok 3/3 · T02935 no_ts 아님 → 보류 없음, 모두 풀림", ids(hf) == [] and len(ids(tf)) == 8 and mp() == "3", msg)
     print(f"\n=== 결과: 통과 {PASS} · 실패 {FAIL} ===")
     return 1 if FAIL else 0
 

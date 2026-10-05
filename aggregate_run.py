@@ -593,43 +593,61 @@ def initial_check(cfg: dict, man: dict, qdir: Path, n: int, out: Path) -> int:
 
 def hold_rule(cfg: dict, qdir: Path, classes: dict[str, str], tasks_path: Path | None = None,
               held_path: Path | None = None) -> str:
-    """FIX1 §9 보류 규칙 — 탐침 3행과 T02935 가 모두 끝났으면 한 번 적용한다.
-    보류할 행은 작업 목록(run.tasks_file)에서 tasks_held.csv 로 옮기고, 남은 우선순위 2·3 은 풀어 준다 ($Q/max_priority=3)."""
+    """FIX1 §9 보류 규칙을 두 번에 나눠 적용한다 (결정은 표 그대로, 시점만 앞당긴다 — 2026-10-05 사용자 결정 (나)):
+      A. 탐침 3행이 모두 끝나면: ok ≤ 1 → 우선순위 2·3 보류 · ok ≥ 2 → 우선순위 2 를 풀고 ($Q/max_priority=2) 3 은 B 를 기다린다.
+      B. (A 에서 3 을 보류하지 않았으면) T02935 가 끝나면: no_ts → 우선순위 3 보류 · 아니면 3 도 푼다 ($Q/max_priority=3).
+    보류한 행은 작업 목록(run.tasks_file)에서 tasks_held.csv 로 옮긴다. 결정은 $Q/hold_decision.json 에 한 번만 적는다."""
     dec = qdir / "hold_decision.json"
-    if dec.is_file():
-        d = json.loads(dec.read_text())
-        return f"보류 판정: 이미 적용됨 ({d['time']}, 탐침 ok {d['probe_ok']}/3, T02935 {d['t02935']}, 보류 {d['n_held']}행)"
-    need = PROBES + (T35,)
-    waiting = [j for j in need if classes.get(j) not in FINAL]
-    if waiting:
-        return "보류 판정: 대기 — 아직 안 끝남 " + " ".join(f"{j}({classes.get(j, '?')})" for j in waiting)
-    n_ok = sum(classes[p] == "ok" for p in PROBES)
-    hold2 = n_ok <= 1
-    hold3 = hold2 or classes[T35] == "no_ts"
+    d = json.loads(dec.read_text()) if dec.is_file() else {}
     tf = tasks_path or HERE / ((cfg.get("run") or {}).get("tasks_file") or "tasks.csv")
-    with open(tf, newline="") as f:
-        rd = csv.DictReader(f); cols = list(rd.fieldnames or []); rows = list(rd)
-    move = [r for r in rows if (r["priority"] == "2" and hold2) or (r["priority"] == "3" and hold3)]
-    keep = [r for r in rows if not ((r["priority"] == "2" and hold2) or (r["priority"] == "3" and hold3))]
     hf = held_path or HERE / "tasks_held.csv"
-    old = list(csv.DictReader(open(hf, newline=""))) if hf.is_file() else []
-    for path, data in ((hf, old + move), (tf, keep)):
-        tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
-        with open(tmp, "w", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=cols, lineterminator="\n"); w.writeheader(); w.writerows(data)
-        os.replace(tmp, path)
-    (qdir / "max_priority").write_text("3\n")
-    why = []
-    if hold2:
-        why.append(f"탐침 ok {n_ok}/3 ≤ 1 → 우선순위 2·3 보류")
-    elif hold3:
-        why.append("T02935 no_ts → 우선순위 3 보류")
-    rec = {"time": time.strftime("%F %T"), "probes": {p: classes[p] for p in PROBES}, "probe_ok": n_ok,
-           "t02935": classes[T35], "hold_priority2": hold2, "hold_priority3": hold3, "n_held": len(move),
-           "held_ids_file": str(hf), "why": why or ["보류 없음 — 우선순위 2·3 을 돌린다"]}
-    dec.write_text(json.dumps(rec, indent=1, ensure_ascii=False))
-    return (f"보류 판정 적용 (FIX1 §9): 탐침 {rec['probes']} · T02935 {classes[T35]} → "
-            + "; ".join(rec["why"]) + f" · tasks_held.csv 로 {len(move)}행, 나머지 우선순위 2·3 은 풀었다 (max_priority=3)")
+
+    def move(prios: set[str]) -> int:
+        with open(tf, newline="") as f:
+            rd = csv.DictReader(f); cols = list(rd.fieldnames or []); rows = list(rd)
+        mv = [r for r in rows if r["priority"] in prios]
+        keep = [r for r in rows if r["priority"] not in prios]
+        old = list(csv.DictReader(open(hf, newline=""))) if hf.is_file() else []
+        for path, data in ((hf, old + mv), (tf, keep)):
+            tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
+            with open(tmp, "w", newline="") as f:
+                w = csv.DictWriter(f, fieldnames=cols, lineterminator="\n"); w.writeheader(); w.writerows(data)
+            os.replace(tmp, path)
+        return len(mv)
+
+    out = []
+    if "probe_ok" not in d:
+        waiting = [j for j in PROBES if classes.get(j) not in FINAL]
+        if waiting:
+            return "보류 판정 A (탐침): 대기 — 아직 안 끝남 " + " ".join(f"{j}({classes.get(j, '?')})" for j in waiting)
+        n_ok = sum(classes[p] == "ok" for p in PROBES)
+        d.update(time_a=time.strftime("%F %T"), probes={p: classes[p] for p in PROBES}, probe_ok=n_ok, hold_priority2=n_ok <= 1)
+        if n_ok <= 1:
+            n = move({"2", "3"})
+            d.update(hold_priority3=True, time_b=d["time_a"], t02935=classes.get(T35, "?"), n_held=n,
+                     why=[f"탐침 ok {n_ok}/3 ≤ 1 → 우선순위 2·3 보류 ({n}행)"])
+            (qdir / "max_priority").write_text("3\n")
+        else:
+            d.update(n_held=0, why=[f"탐침 ok {n_ok}/3 ≥ 2 → 우선순위 2 를 돌린다"])
+            (qdir / "max_priority").write_text("2\n")
+        out.append(f"보류 판정 A (탐침 {d['probes']}): " + d["why"][0])
+    if "hold_priority3" not in d:
+        c35 = classes.get(T35)
+        if c35 not in FINAL:
+            dec.write_text(json.dumps(d, indent=1, ensure_ascii=False))
+            out.append(f"보류 판정 B (T02935): 대기 — {c35 or '?'}")
+            return " · ".join(out)
+        hold3 = c35 == "no_ts"
+        n = move({"3"}) if hold3 else 0
+        d.update(time_b=time.strftime("%F %T"), t02935=c35, hold_priority3=hold3, n_held=d.get("n_held", 0) + n)
+        d["why"].append(f"T02935 no_ts → 우선순위 3 보류 ({n}행)" if hold3 else f"T02935 {c35} → 우선순위 3 도 돌린다")
+        (qdir / "max_priority").write_text("3\n")
+        out.append("보류 판정 B: " + d["why"][-1])
+    dec.write_text(json.dumps(d, indent=1, ensure_ascii=False))
+    if not out:
+        return (f"보류 판정: 이미 적용됨 (A {d.get('time_a')}: 탐침 ok {d.get('probe_ok')}/3 · B {d.get('time_b')}: "
+                f"T02935 {d.get('t02935')} · 보류 {d.get('n_held', 0)}행)")
+    return " · ".join(out) + f" (tasks_held.csv 누계 {d.get('n_held', 0)}행 · max_priority={(qdir / 'max_priority').read_text().strip()})"
 
 
 def classes_of(cfg: dict, qdir: Path, ids) -> dict[str, str]:
