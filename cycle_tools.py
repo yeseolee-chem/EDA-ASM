@@ -209,6 +209,14 @@ def max_priority(qdir: Path) -> int | None:
         return None
 
 
+def long_priority(qdir: Path) -> int | None:
+    """$Q/long_prio (config run.long_priority, cycle 이 적는다): 이 우선순위는 long 풀만 잡는다."""
+    try:
+        return int((qdir / "long_prio").read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
 def remaining(cfg, qdir: Path, tasks_path: Path, ld: Path, include_long: bool = False) -> list[dict]:
     """끝나지 않은 반응 (done · failed · parked · 거둔 것 제외). include_long=False 면 long 목록도 뺀다 (normal 풀용).
     $Q/max_priority 가 있으면 그보다 큰 우선순위도 뺀다 (FIX1 §9 보류 판정 전의 카르보닐 일라이드)."""
@@ -222,8 +230,64 @@ def remaining(cfg, qdir: Path, tasks_path: Path, ld: Path, include_long: bool = 
         skip |= read_list(qdir / "long.list")
         skip |= read_list(qdir / "skl.list")                      # SKL 풀이 맡은 가장 큰 행 (normal 계획에서 뺀다)
     mp = max_priority(qdir)
+    lpr = None if include_long else long_priority(qdir)
     return [t for t in csv.DictReader(open(tasks_path)) if t["task_id"] not in skip
-            and (mp is None or int(t.get("priority") or 0) <= mp)]
+            and (mp is None or int(t.get("priority") or 0) <= mp)
+            and (lpr is None or int(t.get("priority") or 0) != lpr)]
+
+
+def claimed(qdir: Path) -> set[str]:
+    return {x for x in os.listdir(qdir / "claims") if ".takeover." not in x} if (qdir / "claims").is_dir() else set()
+
+
+def cmd_topplan(a, cfg, qdir: Path) -> int:
+    """세대 도중 보충 (main_submit.sh topup): 풀린 행 중 아직 아무도 잡지 않은 것 → gen/<세대>/topup.tsv (plan.tsv 와 같은 열).
+    long 목록 · SKL 목록 · long 전용 우선순위는 뺀다 (remaining). 이미 claim 된 행도 뺀다."""
+    run = cfg.get("run") or {}
+    bands = run.get("bands") or [{"min": 0, "max": 999, "slots": 16}]
+    nc = int(run.get("nc", 8))
+    ld = LG.ledger_dir(cfg) if not a.ledger else Path(a.ledger)
+    man = {r["job_id"]: r for r in csv.DictReader(open(a.manifest))}
+    held = claimed(qdir)
+    rem = [t for t in remaining(cfg, qdir, Path(a.tasks), ld) if t["task_id"] not in held]
+    gd = qdir / "gen" / str(a.gen); gd.mkdir(parents=True, exist_ok=True)
+    rows, total = [], 0
+    for b in bands:
+        n = sum(1 for t in rem if b["min"] <= int(man[t["job_id"]]["n_heavy"]) <= b["max"])
+        w = math.ceil(n / b["slots"]) if n else 0
+        rows.append(f"{b['min']}\t{b['max']}\t{b['slots']}\t{nc}\t{n}\t{w}"); total += w
+    (gd / "topup.tsv.tmp").write_text("size_min\tsize_max\tslots\tnc\tn_tasks\tworkers\n" + "\n".join(rows) + "\n")
+    os.replace(gd / "topup.tsv.tmp", gd / "topup.tsv")
+    print(f"보충 계획 (세대 {a.gen}): 아직 아무도 잡지 않은 풀린 행 {len(rem):,}건 → 노드 {total}개")
+    for r in rows:
+        lo, hi, sl, _, n, w = r.split("\t")
+        if int(n):
+            print(f"  무거운 원자 {lo:>2}–{hi:<3} {int(n):>6,}건 · 노드 {int(w):>4} × 칸 {sl}")
+    return 0
+
+
+def cmd_sklreclaim(a, cfg, qdir: Path) -> int:
+    """SKL 잡이 시작하지 못할 때: SKL 목록에서 아직 아무도 잡지 않은 행을 빼서 normal 로 돌린다 (끝난 것 · 잡힌 것은 남긴다)."""
+    sl = qdir / "skl.list"
+    if not sl.is_file():
+        print("SKL 목록이 없다"); return 0
+    lst = [x.strip() for x in sl.read_text().split() if x.strip()]
+    fin = set()
+    for d in ("done", "failed"):
+        if (qdir / d).is_dir():
+            fin |= set(os.listdir(qdir / d))
+    keep = [t for t in lst if t in fin or t in claimed(qdir)]
+    back = [t for t in lst if t not in set(keep)]
+    (qdir / "skl.list.tmp").write_text("".join(t + "\n" for t in keep)); os.replace(qdir / "skl.list.tmp", sl)
+    tf = qdir / "skl" / "tasks.csv"
+    if tf.is_file():
+        rd = list(csv.DictReader(open(tf)))
+        cols = list(rd[0].keys()) if rd else ["task_id", "exp", "priority", "type", "job_id", "stages", "arg"]
+        with open(tf.with_suffix(".tmp"), "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=cols, lineterminator="\n"); w.writeheader(); w.writerows([r for r in rd if r["task_id"] in set(keep)])
+        os.replace(tf.with_suffix(".tmp"), tf)
+    print(f"SKL 회수: {len(back)}행을 normal 로 돌렸다 (SKL 에 남긴 것 {len(keep)} — 끝났거나 잡힌 것)")
+    return 0
 
 
 # ---------------------------------------------------------------- SPEC_D1_FIX1 §2
@@ -497,6 +561,8 @@ def cmd_longplan(a, cfg, qdir: Path) -> int:
     chosen = list(dict.fromkeys(keep + parked))
     if len(chosen) < cap and not a.parked_only:
         rest = [t for t in allt if t["task_id"] not in fin and t["task_id"] not in set(chosen)]
+        if a.prio is not None:                   # FIX1 §9: long 전용 우선순위(3)만 채운다 (topup)
+            rest = [t for t in rest if int(t.get("priority") or 0) == a.prio]
         rest.sort(key=lambda t: (-int(man[t["job_id"]]["n_heavy"]), int(t["priority"]), t["task_id"]))
         chosen += [t["task_id"] for t in rest[:cap - len(chosen)]]
     ldir = qdir / "long"; ldir.mkdir(parents=True, exist_ok=True)
@@ -542,7 +608,7 @@ def cmd_attempts(a, cfg, qdir: Path) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=("close", "plan", "longplan", "sklplan", "attempts", "stale", "adopt-pilot"))
+    ap.add_argument("cmd", choices=("close", "plan", "longplan", "sklplan", "topplan", "sklreclaim", "attempts", "stale", "adopt-pilot"))
     ap.add_argument("task", nargs="*")
     ap.add_argument("--config", default=os.environ.get("D1P_CONFIG", str(HERE / "config_run.yaml")))
     ap.add_argument("--tasks", default=None, help="기본: config run.tasks_file (FIX1: tasks_m1.csv)")
@@ -558,6 +624,7 @@ def main() -> int:
     ap.add_argument("--alive-long", type=int, default=0, help="longplan: 지금 살아 있는 long 잡 수")
     ap.add_argument("--parked-only", action="store_true", help="longplan: 큰 분자로 채우지 않고 parked 만")
     ap.add_argument("--rows", type=int, default=None, help="sklplan: SKL 풀에 예약할 행 수 (기본 config run.skl_pool.rows)")
+    ap.add_argument("--prio", type=int, default=None, help="longplan: 이 우선순위만으로 채운다 (topup 의 우선순위 3)")
     ap.add_argument("--files-used", type=int, default=None, help="시험용: lfs 대신 이 값")
     ap.add_argument("--files-limit", type=int, default=None)
     a = ap.parse_args()
@@ -568,7 +635,8 @@ def main() -> int:
     if a.tasks is None:
         a.tasks = str(HERE / ((cfg.get("run") or {}).get("tasks_file") or "tasks.csv"))
     return {"close": cmd_close, "plan": cmd_plan, "longplan": cmd_longplan, "attempts": cmd_attempts,
-            "stale": cmd_stale, "adopt-pilot": cmd_adopt_pilot, "sklplan": cmd_sklplan}[a.cmd](a, cfg, qdir)
+            "stale": cmd_stale, "adopt-pilot": cmd_adopt_pilot, "sklplan": cmd_sklplan, "topplan": cmd_topplan,
+            "sklreclaim": cmd_sklreclaim}[a.cmd](a, cfg, qdir)
 
 
 if __name__ == "__main__":

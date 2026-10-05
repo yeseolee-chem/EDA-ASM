@@ -18,6 +18,9 @@
 #   /bin/bash nurion/main_submit.sh long                long 큐(120시간) 풀만 다시 채운다 (config run.long_pool.enabled)
 #   /bin/bash nurion/main_submit.sh d0check             SPEC_D1_FIX1 §4.2: D0 대조 2건(C0020·C0105)을 빈 폴더에서 EDA 8코어로 (d1v 잡)
 #                                                    판정: $D1_PY d0_recheck.py → results/D0_RECHECK.md
+#   /bin/bash nurion/main_submit.sh topup [--reclaim-skl]  세대 도중 보충: 보류 판정을 보고 풀린 행을 낸다
+#                                                    (우선순위 3 → long 큐 120시간, 나머지 → KNL normal). --reclaim-skl: SKL 잡이
+#                                                    하나도 돌지 않으면 SKL 목록의 안 잡힌 행을 KNL 로 돌린다
 #   S0 (FIX1 §6) 은 따로: cd /scratch/e1977a01/d1_run && qsub nurion/s0.pbs → S0_REPORT.md
 #
 # SPEC_D1_FIX1 (2026-10-05): 본실험은 1단계만 (config run.tasks_file = tasks_m1.csv). 우선순위 2·3(카르보닐 일라이드)은
@@ -165,6 +168,31 @@ plan_and_submit_long() {
     submit_long
 }
 
+submit_topup() {   # $1 = 세대. gen/<세대>/topup.tsv 의 workers 만큼 d1w 잡 (KNL normal). 기록: gen/<세대>/topup_jobs.tsv
+    local gen=$1 tp="$Q/gen/$1/topup.tsv" lo hi slots nc ntask want i out fails=0 sub=0
+    [ -f "$tp" ] || { echo "보충 계획이 없다: $tp"; return 1; }
+    touch "$Q/gen/$gen/topup_jobs.tsv"
+    while IFS=$'\t' read -r lo hi slots nc ntask want; do
+        [ "$lo" = size_min ] && continue
+        for (( i = 0; i < want; i++ )); do
+            out=$("$QSUB" -N d1w -l "walltime=${WALL_H}:00:00" \
+                  -v "GEN=$gen,SLOTS=$slots,NC=$nc,WALL_H=$WALL_H,SIZE_MIN=$lo,SIZE_MAX=$hi,TASKS=$TASKS_FILE" \
+                  "$WORKER_PBS" 2>&1)
+            if [[ "$out" =~ ^[0-9]+\. ]]; then
+                printf '%s\t%s\t%s\t%s\n' "${out%%.*}" "$lo" "$hi" "$(date -Is)" >> "$Q/gen/$gen/topup_jobs.tsv"
+                echo "$(date -Is) gen=$gen d1w topup size=$lo-$hi slots=$slots $out" >> "$Q/submissions.log"
+                sub=$((sub+1)); fails=0
+            else
+                fails=$((fails+1)); echo "  보충 qsub 실패 ($fails): $out"
+                [ $fails -ge 3 ] && { echo "  qsub 이 3번 연달아 실패 — 멈춘다 (이번에 $sub 개). 다시: /bin/bash nurion/main_submit.sh topup"; return 1; }
+                sleep 10; i=$((i-1))
+            fi
+            sleep "${QSUB_PAUSE:-0.3}"
+        done
+    done < <(tac "$tp")
+    echo "  보충 잡 제출 $sub 개"
+}
+
 submit_plan() {   # $1 = 세대, $2 = 잡 이름, $3 = TASKS — plan.tsv 중 아직 제출 못 한 만큼만 제출
     local gen=$1 name=$2 tasks=$3 gd="$Q/gen/$1" lo hi slots nc ntask want have i out fails=0 sub=0
     [ -f "$gd/plan.tsv" ] || { echo "계획이 없다: $gd/plan.tsv"; return 1; }
@@ -231,6 +259,7 @@ status)
     fi
     echo "  S0: $( [ -f "$RUN_DIR/S0_REPORT.md" ] && tail -1 "$RUN_DIR/S0_REPORT.md" | sed 's/^## //' || echo '아직 없음 (qsub nurion/s0.pbs)') · D0 대조(§4.2): $( [ -f "$RESULTS/D0_RECHECK.json" ] && "$PY" -c "import json;print('PASS' if json.load(open('$RESULTS/D0_RECHECK.json'))['pass'] else 'FAIL')" || echo '아직 없음 (d0check)')"
     [ "$SKL_ON" = 1 ] && echo "  SKL 풀: 목록 $(grep -c . "$Q/skl.list" 2>/dev/null || echo 0)건 · d1S 잡 $(skl_jobs 2>/dev/null | grep -c . || true)개 (R $(skl_jobs 2>/dev/null | awk '$3=="R"' | wc -l))"
+    echo "  long 전용 우선순위 $(cat "$Q/long_prio" 2>/dev/null || echo 없음) · 보충 잡 $(cat "$Q/gen/$g/topup_jobs.tsv" 2>/dev/null | wc -l)개"
     echo "  우선순위 상한 $(cat "$Q/max_priority" 2>/dev/null || echo 없음) · 보류 판정 $( [ -f "$Q/hold_decision.json" ] && echo 적용됨 || echo '대기 (탐침 3행 + T02935)')"
     [ -f "$Q/STOP" ] && { echo "  ⚠ STOP:"; sed 's/^/    /' "$Q/STOP"; }
     [ -f "$Q/STOP_NOW" ] && echo "  ⚠ STOP_NOW 있음 (도는 계산도 멈춤)"
@@ -327,6 +356,8 @@ cycle)
     my_jobs | awk '{print $1}' > "$Q/gen/alive.tmp"
     "$PY" cycle_tools.py stale --config "$CONFIG" --gen "$n" --alive "$Q/gen/alive.tmp" || { echo "잔재 규칙 실패 — 멈춘다"; exit 1; }
     [ -f "$Q/max_priority" ] || { [ -n "$MAXP0" ] && echo "$MAXP0" > "$Q/max_priority" && echo "  우선순위 상한 $MAXP0 (보류 판정 전)"; }
+    LPR=$(cfg_run long_priority "")                   # 이 우선순위는 long 풀만 잡는다 (KNL normal · SKL 은 건너뛴다)
+    if [ -n "$LPR" ]; then echo "$LPR" > "$Q/long_prio"; else rm -f "$Q/long_prio"; fi
     echo "--- 4. 세대 $n: 사전 점검"
     refresh_pilot_link
     $PREFLIGHT || { echo "점검 실패 — 제출하지 않는다"; exit 1; }
@@ -364,6 +395,26 @@ long)
     init_queue
     $PREFLIGHT || { echo "점검 실패 — 제출하지 않는다"; exit 1; }
     plan_and_submit_long || exit 1
+    ;;
+topup)
+    g=$(cur_gen); [ "$g" -ge 1 ] || { echo "본실험 세대가 없다 — 먼저 cycle"; exit 1; }
+    [ -f "$Q/STOP" ] && { echo "STOP 이 있다 — 보충하지 않는다: $(head -1 "$Q/STOP")"; exit 1; }
+    echo "=== 보충 (세대 $g) $(date '+%F %T')"
+    "$PY" aggregate_run.py --hold --config "$CONFIG" --queue "$Q" --out "$RESULTS" 2>&1 | sed 's/^/  /'
+    if [ "${2:-}" = "--reclaim-skl" ]; then
+        if [ -n "$(skl_jobs | awk '$3=="R"')" ]; then echo "  SKL 잡이 돌고 있다 — 회수하지 않는다"
+        else "$PY" cycle_tools.py sklreclaim --config "$CONFIG" | sed 's/^/  /'; fi
+    fi
+    $PREFLIGHT || { echo "점검 실패 — 제출하지 않는다"; exit 1; }
+    mp=$(cat "$Q/max_priority" 2>/dev/null || echo 9); lpr=$(cat "$Q/long_prio" 2>/dev/null || echo "")
+    if [ -n "$lpr" ] && [ "$mp" -ge "$lpr" ]; then    # long 전용 우선순위가 풀렸다 → long 큐 (120시간)
+        echo "--- 우선순위 $lpr → long 큐 (${LONG_WALL_H}시간)"
+        "$PY" cycle_tools.py longplan --config "$CONFIG" --tasks "$TASKS_FILE" --prio "$lpr" --alive-long "$(long_jobs | grep -c . || true)" \
+            && submit_long || echo "  ⚠ long 잡을 다 내지 못했다 — 다시: /bin/bash nurion/main_submit.sh topup"
+    fi
+    echo "--- KNL normal 보충"
+    "$PY" cycle_tools.py topplan --config "$CONFIG" --gen "$g" --tasks "$TASKS_FILE" || exit 1
+    submit_topup "$g" || exit 1
     ;;
 d0check)
     echo "=== D0 대조 재계산 (SPEC_D1_FIX1 §4.2): C0020 · C0105, 빈 폴더에서, 반응당 ${NC_CFG}코어 · EDA $(${PY} -c "import yaml;print(yaml.safe_load(open('$CONFIG'))['sp_stage']['eda_nprocs'])")프로세스 ==="

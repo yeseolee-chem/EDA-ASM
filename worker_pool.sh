@@ -239,7 +239,7 @@ candidates() {   # $1 = 이 칸이 이미 해 본 task 목록 파일
     # long 풀은 TASKS 가 곧 long 목록이고, parked 반응도 맡는다.
     local tried=$1
     awk -F, -v smin="$SIZE_MIN" -v smax="$SIZE_MAX" -v qd="$Q" -v tried="$tried" -v nh="$Q/n_heavy.tsv" \
-        -v hv="$Q/harvested.list" -v pool="$POOL" -v ll="$Q/long.list" -v sl="$Q/skl.list" -v mp="$(cat "$Q/max_priority" 2>/dev/null)" '
+        -v hv="$Q/harvested.list" -v pool="$POOL" -v ll="$Q/long.list" -v sl="$Q/skl.list" -v mp="$(cat "$Q/max_priority" 2>/dev/null)" -v lp="$(cat "$Q/long_prio" 2>/dev/null)" '
         BEGIN {
             while ((("ls " qd "/done")   | getline x) > 0) skip[x] = 1
             while ((("ls " qd "/failed") | getline x) > 0) skip[x] = 1
@@ -257,6 +257,7 @@ candidates() {   # $1 = 이 칸이 이미 해 본 task 목록 파일
         NR > 1 {
             t = $1; if (t in skip) next
             if (mp ~ /^[0-9]+$/ && ($3 + 0) > (mp + 0)) next     # FIX1 §9: 보류 판정 전의 우선순위 2·3
+            if (pool != "long" && lp ~ /^[0-9]+$/ && ($3 + 0) == (lp + 0)) next   # long 전용 우선순위 (run.long_priority)
             h = (($5) in heavy) ? heavy[$5] : -1
             if (h >= 0 && (h < smin || h > smax)) next
             print t, $5, $6, ((t in held) ? 1 : 0)
