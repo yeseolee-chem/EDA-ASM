@@ -1,4 +1,4 @@
-# S0_REPORT — 2026-10-05T19:37:49+0900  host node1372
+# S0_REPORT — 2026-10-05T19:42:52+0900  host node1529
 
 
 ===== 1. 버전 =====
@@ -10,19 +10,23 @@
   yaml       6.0.3
   scipy      1.13.1
   autodE     1.4.5
-Traceback (most recent call last):
-  File "<stdin>", line 13, in <module>
-  File "/apps/applications/PYTHON/3.9.5/lib/python3.9/importlib/__init__.py", line 127, in import_module
-    return _bootstrap._gcd_import(name[level:], package, level)
-  File "<frozen importlib._bootstrap>", line 1030, in _gcd_import
-  File "<frozen importlib._bootstrap>", line 1007, in _find_and_load
-  File "<frozen importlib._bootstrap>", line 984, in _find_and_load_unlocked
-ModuleNotFoundError: No module named 'autode.ext.cconf_gen'
+  확장 cconf_gen import OK
+  확장 ade_dihedrals import OK
+  확장 ade_rb_opt import OK
+  ORCA available: True
+  XTB  available: True
+== ORCA 버전 줄
+
+                                 *****************
+== xtb 버전 줄
+      -----------------------------------------------------------      
+     |                   =====================                   |     
+     |                           x T B                           |     
 [FAIL] 환경 검증
   matplotlib 3.9.4 · backend Agg
 [OK]   import matplotlib (autodE 가 경로 그림을 그릴 때 쓴다)
 [OK]   코어 수 SLURM_CPUS_PER_TASK=8 = cpus_per_task
-  python /home01/e1977a01/d1_env/venv/bin/python3 · 노드 node1372 · TMPDIR /var/tmp/pbs.24044382.pbs
+  python /home01/e1977a01/d1_env/venv/bin/python3 · 노드 node1529 · TMPDIR /var/tmp/pbs.24044413.pbs
 
 ===== 2. 번들 무결성 (스펙 §3.2) =====
 d1_manifest.csv: OK
@@ -100,3 +104,4 @@ orca_parse / gates
 
 모두 통과
 [OK]   method_lines/gates
+groups 400  own match 966  mirror match 966  sibling comparisons 1630  failures 0

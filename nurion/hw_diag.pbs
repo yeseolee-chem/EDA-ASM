@@ -11,7 +11,8 @@
 # =====================================================================
 # 하드웨어 진단 (SPEC_D1_FIX1 §10) — 보고만 한다. 설정은 바꾸지 않는다.
 #   cd /scratch/e1977a01/d1_run && qsub nurion/hw_diag.pbs
-# 결과: /scratch/e1977a01/d1_run/results/HW_REPORT.md
+#   SKL(norm_skl, 40코어) 비교: qsub -q norm_skl -l select=1:ncpus=40:mpiprocs=1:ompthreads=40 -N d1hwS -v HW_TAG=skl nurion/hw_diag.pbs
+# 결과: /scratch/e1977a01/d1_run/results/HW_REPORT.md (HW_TAG 가 있으면 HW_REPORT_<태그>.md)
 #
 # 작업 1개, worker 와 같은 PBS 머리줄(노드 하나 · 68코어) · 같은 환경(nurion/env.sh, mpi_btl.txt), 반응당 8코어.
 # 스펙의 SLURM 명령은 이 서버(PBS Pro)의 것으로 바꾼다: scontrol show job → qstat -f, scontrol show node → pbsnodes.
@@ -31,9 +32,10 @@ if [ -f "$RUN_DIR/nurion/mpi_btl.txt" ]; then
 fi
 export OMPI_MCA_hwloc_base_binding_policy=none      # worker.pbs 와 같게
 J=${PBS_JOBID%%.*}
-OUT=/scratch/e1977a01/d1_scratch/hw_diag/$J; mkdir -p "$OUT"
+OUT=/scratch/e1977a01/d1_scratch/hw_diag/$J${HW_TAG:+_$HW_TAG}; mkdir -p "$OUT"
 W=${TMPDIR:-/tmp}/hw_diag.$J; mkdir -p "$W"
-R="$RUN_DIR/results/HW_REPORT.md.part"
+NAME="HW_REPORT${HW_TAG:+_$HW_TAG}.md"
+R="$RUN_DIR/results/$NAME.part"
 XYZ=/scratch/e1977a01/d1_scratch/jobs_pilot_v1/C0020/ts.xyz
 [ -f "$XYZ" ] || XYZ=/scratch/e1977a01/d1_scratch/jobs/C0020/ts.xyz
 sec() { echo; echo "## $*"; echo; }
@@ -110,6 +112,6 @@ echo "- 코어당 스레드 $tpc: 할당 68 은 $( [ "${tpc:-1}" -gt 1 ] && echo
 echo "- 8프로세스 / 1프로세스 시간 비: 위 TOTAL RUN TIME 두 줄로 (8배에 가까울수록 병렬 효율이 좋다)"
 echo "- 출력 사본: $OUT/"
 } > "$R" 2>&1
-mv "$R" "$RUN_DIR/results/HW_REPORT.md"
+mv "$R" "$RUN_DIR/results/$NAME"
 rm -rf "$W"
-echo "HW_REPORT: $RUN_DIR/results/HW_REPORT.md"
+echo "HW_REPORT: $RUN_DIR/results/$NAME"
