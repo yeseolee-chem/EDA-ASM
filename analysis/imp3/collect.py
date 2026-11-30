@@ -66,7 +66,8 @@ def main() -> int:
             rec = C.read_json(unit_files(n)["json"])
             gates_by_unit[n] = dict(ok=g["ok"], arm=a, gates={k: dict(ok=v.get("ok"), **{kk: vv for kk, vv in v.items()
                                                                                        if kk in ("max_abs_yhat", "max_abs", "m1_max",
-                                                                                                 "max_change_kcal", "verdict")})
+                                                                                                 "max_change_kcal", "verdict", "n",
+                                                                                                 "cells", "chosen", "error")})
                                                             for k, v in g["gates"].items() if isinstance(v, dict)})
             rows.append(dict(g["summary"], n_parameters_json=json.dumps(rec["n_parameters"]),
                              seconds_per_epoch_json=json.dumps(rec["seconds_per_epoch"])))

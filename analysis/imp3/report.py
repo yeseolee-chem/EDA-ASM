@@ -75,7 +75,8 @@ def gate_rows(p, r0, eqs, ug, e):
               f"{'통과' if r0['R0-2']['ok'] else '실패 → R0-3'} |",
               f"| R0-3 | MAE 차 { {t: round(v['diff'], 5) for t, v in r0['R0-3']['mae'].items()} } (≤ 0.005) | {'통과' if r0['R0-3']['ok'] else 'STOP'} |",
               f"| R0 GPU | {r0.get('environment', {}).get('gpu')} (GNN3R2: {r0.get('gnn3r2_environment', {}).get('gpu')}) | 판정 {r0.get('verdict')} |"]
-    for a, keys in (("AP", ["AP-3", "AP-4", "AP-5"]), ("EQ", ["EQ-1", "EQ-2", "EQ-3", "EQ-4"]), ("LC", ["LC-M1"])):
+    for a, keys in (("AP", ["AP-3", "AP-4", "AP-5", "AP-div"]), ("EQ", ["EQ-1", "EQ-2", "EQ-3", "EQ-4", "EQ-div"]),
+                    ("LC", ["LC-M1", "LC-div"])):
         us = [u for u, v in ug.items() if v["arm"] == a]
         for k in keys + ["training"]:
             vals = [ug[u]["gates"][k] for u in us if k in ug[u]["gates"]]
@@ -83,7 +84,13 @@ def gate_rows(p, r0, eqs, ug, e):
                 continue
             ok = all(v.get("ok") for v in vals)
             extra = ""
-            if k == "AP-4":
+            if k.endswith("-div"):
+                n_div = sum(v.get("n", 0) for v in vals)
+                if n_div == 0:
+                    continue
+                cells = [f"{u}: {', '.join(ug[u]['gates'][k].get('cells', []))}" for u in us if ug[u]["gates"].get(k, {}).get("n")]
+                extra = f"발산한 튜닝 칸 {n_div}개 (val = ∞로 제외, DEC-18): " + "; ".join(cells)
+            elif k == "AP-4":
                 extra = f"max abs Δsy {max(max((v.get('max_abs') or {0: 0}).values()) for v in vals):.1e}"
             elif k in ("AP-5", "EQ-4", "LC-M1"):
                 extra = f"M-1 최대 {max(v.get('m1_max', 0) for v in vals):.1e} kcal/mol"

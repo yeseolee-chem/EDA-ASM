@@ -1,6 +1,6 @@
 # IMP3 사전 등록 (Phase G)
 
-- 지시서: `docs/specs/IMP3.md` · 작성 2026-11-30 19:34:00 · 학습(R0·AP·EQ·LC) 제출 전에 commit한다.
+- 지시서: `docs/specs/IMP3.md` · 작성 2026-11-30 23:08:19 · 학습(R0·AP·EQ·LC) 제출 전에 commit한다.
 - `train_unit.py`는 이 파일과 `prereg_imp3.json`이 HEAD에 commit되어 있고, json에 적힌 sha256이 현재 파일과 같을 때만 돈다(`prereg.gate`). 사전 등록 뒤 코드를 고치면 다시 등록하고 `DECISIONS.md`에 적는다(지시서 5).
 
 ## 1. arm 정의 (0-1)와 하지 않는 것 (0-4)
@@ -47,11 +47,11 @@
 | 파일 | sha256 |
 |---|---|
 | `analysis/imp3/im_common.py` | `66986663574f209dfd7ee57f362c931a25a68e554783728b0ef403f180889530` |
-| `analysis/imp3/im_training.py` | `90cb4401ae958a2cec27adba5c40766336f6527c0ba2dedadb5eb77c4c09e4e5` |
+| `analysis/imp3/im_training.py` | `45931f0f78d32e963d940eee86ff667f952fee62e2566958d092fa80a5f5b0b5` |
 | `analysis/imp3/eq_model.py` | `d7e5128e11fc141659aa2a57d708cb3cbec539e66626ac77a74a23ccd049a448` |
-| `analysis/imp3/train_unit.py` | `5b97a2b83c0e161d96b7c978cdeabee8d226066e5b10862a33da06cf0b03ee21` |
-| `analysis/imp3/collect.py` | `8b17beb309b6dc8d74884739eb92f9c0dacfcf4448bef897a26bde114ef0935a` |
-| `analysis/imp3/compare.py` | `1e1dc1e5e21286d26c5296295650748ae83e04843f6fb2a427e77bd6cbcbf5a1` |
+| `analysis/imp3/train_unit.py` | `bd62441d61fe7d6a2e0789ac3f98c1a0b0341e2bbf228e2f8b18f57c9d2ddb7f` |
+| `analysis/imp3/collect.py` | `8e48e683a1248e94e6f0c611a9c4716152cec3eed7e917000ee99231062204d8` |
+| `analysis/imp3/compare.py` | `7b0fa33a81549a87441292bfe0abc01ee99d61cea6f87f4bc62d06f8b9ee1a44` |
 | `/gpfs/tmp_cpu2/yeseo1ee/imp3/P/ap_pairs_f0.parquet` | `935ec3ff2c4443a1e294dd4e740675a3fcfe10c0b186417bda08f6183707d388` |
 | `/gpfs/tmp_cpu2/yeseo1ee/imp3/P/ap_pairs_f1.parquet` | `62167b75b7b0b3b050320e4f076603d806b42495399a8380822a61fcb23d039f` |
 | `/gpfs/tmp_cpu2/yeseo1ee/imp3/P/ap_pairs_f2.parquet` | `af37222fbb9de6cc33e478bccfbd05fac53557b333902547c568cdf72e8cb95d` |
@@ -108,9 +108,9 @@
 
 | 원본 | 사본 | 원본 sha256 | 사본 sha256 | 바뀐 줄 |
 |---|---|---|---|---|
-| `gnn3/gnn3/training.py` | `analysis/imp3/im_training.py` | `bbd6e6c050eb…` | `90cb4401ae95…` | 535 |
+| `gnn3/gnn3/training.py` | `analysis/imp3/im_training.py` | `bbd6e6c050eb…` | `45931f0f78d3…` | 562 |
 | `analysis/gnn3r2/gr_common.py` | `analysis/imp3/im_common.py` | `d11d5e2a1b80…` | `66986663574f…` | 223 |
-| `analysis/espb/compare.py` | `analysis/imp3/compare.py` | `71ba9a0048d9…` | `1e1dc1e5e212…` | 289 |
+| `analysis/espb/compare.py` | `analysis/imp3/compare.py` | `71ba9a0048d9…` | `7b0fa33a8154…` | 292 |
 | `analysis/espb/figures.py` | `analysis/imp3/figures.py` | `5bbc68124a3e…` | `e7950f481228…` | 268 |
 | `gnn3/jobs/run.slurm` | `analysis/imp3/jobs/run.slurm` | `6daa72bebfc0…` | `20b9b9bf1e4c…` | 3 |
 | `analysis/espb/jobs/py.slurm` | `analysis/imp3/jobs/py.slurm` | `9c4e9df67234…` | `6f95cfd0947c…` | 2 |

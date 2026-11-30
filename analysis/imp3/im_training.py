@@ -69,6 +69,14 @@ class TrainingError(RuntimeError):
     """A fit produced non-finite numbers, a check failed, or a cached result does not match the current settings."""
 
 
+class DivergenceError(TrainingError):
+    """The training loss or the validation metric became non-finite (DEC-18): the fit diverged under the shared rules."""
+
+    def __init__(self, message: str, epoch: int, history: list):
+        super().__init__(message)
+        self.epoch, self.history = epoch, history
+
+
 def code_sha256(model_kind: str) -> dict:
     return {name: C.sha256(C.HERE / name) for name in CODE_FILES[model_kind]}
 
@@ -201,14 +209,14 @@ def train_one_fit(dataset: PairDataset, cell: dict, train_pairs, validation_pair
         record = dict(epoch=epoch, loss=float(np.mean([x[0] for x in losses])), l1=float(np.mean([x[1] for x in losses])),
                       pen=float(np.mean([x[2] for x in losses])), t=time.time() - start)
         if not all(np.isfinite([value for triple in losses for value in triple])):
-            raise TrainingError(f"training loss not finite at epoch {epoch} (cell {cell})")
+            raise DivergenceError(f"training loss not finite at epoch {epoch} (cell {cell})", epoch, history)
         if validation_pairs is not None:
             prediction = predict_standardized(model, tensors, dataset.rows_a[validation_pairs],
                                               dataset.rows_b[validation_pairs])
             mae_per_target = np.abs(prediction - dataset.targets_kcal[validation_pairs] / standardizer.target_scale).mean(0)
             record["val"] = float(mae_per_target[K.VALIDATION_INDICES].mean())
             if not np.isfinite(record["val"]):
-                raise TrainingError(f"validation metric not finite at epoch {epoch} (cell {cell})")
+                raise DivergenceError(f"validation metric not finite at epoch {epoch} (cell {cell})", epoch, history)
             if record["val"] < best["value"]:
                 best = dict(value=record["val"], epoch=epoch, state=copy.deepcopy(model.state_dict()),
                             per_target=mae_per_target.tolist())
@@ -389,6 +397,10 @@ def run_unit(dataset: PairDataset, split: FoldSplit, name: str, out_dir: Path, a
     fit_checks : callable(fit, stage, seed) -> dict, optional   (EQ-1; a dict with ok False raises TrainingError after
                  the fit record was written with the failed check)
 
+    A tuning fit that diverges (DivergenceError: non-finite loss / validation metric under the shared rules) is recorded
+    as that cell's result with val = inf and diverged = true and takes no part in the choice (DEC-18); when every cell
+    diverged, or a final fit diverges, a TrainingError stops the unit.
+
     Returns
     -------
     dict
@@ -419,8 +431,20 @@ def run_unit(dataset: PairDataset, split: FoldSplit, name: str, out_dir: Path, a
             print(f"  {name} cell {cell}: cached fit", flush=True)
             continue
         extra = extra_builder(inner_train) if extra_builder is not None else None
-        fit = train_one_fit(dataset, cell, inner_train, inner_val, seed=K.BASE_SEED, n_epochs=settings.n_epochs,
-                            log_every=log_every, model_builder=model_builder, extra_pairs=extra)
+        try:
+            fit = train_one_fit(dataset, cell, inner_train, inner_val, seed=K.BASE_SEED, n_epochs=settings.n_epochs,
+                                log_every=log_every, model_builder=model_builder, extra_pairs=extra)
+        except DivergenceError as error:                                     # DEC-18: the cell is out, the unit goes on
+            result = dict(cell=cell, grid_index=cell_index, best_epoch=None, val=float("inf"), val_per_target=None,
+                          val_kcal_mae=None, epochs_run=int(error.epoch), seconds=None, seconds_per_epoch=None,
+                          n_parameters=None, n_extra_pairs=0 if extra is None else int(len(extra[0])), extra_check=None,
+                          gate_M1=None, sy=None, leak=None, diverged=True, error=str(error), ok=True,
+                          history=[dict(epoch=h["epoch"], loss=h["loss"], val=h.get("val")) for h in error.history])
+            print(f"  {name} cell {cell}: DIVERGED at epoch {error.epoch} ({error}); cell excluded", flush=True)
+            write_json(fit_path, dict(settings=fingerprint, stage="tune", index=cell_index, result=result,
+                                      environment=environment(), written=time.strftime("%Y-%m-%d %H:%M:%S")))
+            tuning.append(result)
+            continue
         leak = check_no_leak(fit, dataset, inner_train, (inner_val, test), test)
         extra_check = check_extra_pairs(dataset, extra, inner_train, test) if extra is not None else None
         antisymmetry = check_antisymmetry(fit, dataset, test, seed=K.BASE_SEED + cell_index)
@@ -446,6 +470,8 @@ def run_unit(dataset: PairDataset, split: FoldSplit, name: str, out_dir: Path, a
         tuning.append(result)
         del fit
     best = min(range(len(tuning)), key=lambda i: (tuning[i]["val"], i))        # ties: earlier grid cell
+    if not np.isfinite(tuning[best]["val"]):
+        raise TrainingError(f"{name}: every grid cell diverged ({[t.get('error') for t in tuning]})")
     cell, best_epoch = tuning[best]["cell"], tuning[best]["best_epoch"]
     chosen = dict(cell=cell, best_epoch=best_epoch)
     seed_predictions, finals = [], []
@@ -503,7 +529,7 @@ def run_unit(dataset: PairDataset, split: FoldSplit, name: str, out_dir: Path, a
     temporary = parquet_path.with_name(f".{parquet_path.name}.{os.getpid()}.tmp")
     predictions.to_parquet(temporary, index=False)
     os.replace(temporary, parquet_path)
-    all_fits = tuning + finals
+    all_fits = [f for f in tuning + finals if not f.get("diverged")]
     record = dict(name=name, arm=arm, model=model_label, settings=fingerprint, tune=tuning,
                   chosen=dict(cell=cell, best_epoch=best_epoch, index=best, grid_index=tuning[best]["grid_index"]),
                   final=finals, val_kcal_mae=tuning[best]["val_kcal_mae"], n_train=int(len(train)), n_test=int(len(test)),
@@ -513,6 +539,7 @@ def run_unit(dataset: PairDataset, split: FoldSplit, name: str, out_dir: Path, a
                   seconds_per_epoch={json.dumps(t["cell"], sort_keys=True): t["seconds_per_epoch"] for t in tuning},
                   seconds_per_epoch_final=float(np.mean([f["seconds_per_epoch"] for f in finals])),
                   n_extra_pairs=dict(tune=int(tuning[best]["n_extra_pairs"]), final=int(finals[0]["n_extra_pairs"])),
+                  diverged_cells=[dict(cell=t["cell"], epoch=t["epochs_run"], error=t["error"]) for t in tuning if t.get("diverged")],
                   fit_seconds=float(sum(f["seconds"] for f in all_fits)), cached_fits=cached_fits,
                   parquet_sha256=file_sha256(parquet_path), environment=environment(),
                   wall_seconds=time.time() - unit_start, host=socket.gethostname(), slurm_job=os.environ.get("SLURM_JOB_ID"))

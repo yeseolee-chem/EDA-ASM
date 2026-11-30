@@ -188,18 +188,21 @@ def cost_table(units: pd.DataFrame) -> pd.DataFrame:
         params, secs = {}, {}
         for pj, sj in zip(g.n_parameters_json, g.seconds_per_epoch_json):
             for cell, n in json.loads(pj).items():
-                params.setdefault(cell, set()).add(int(n))
+                if n is not None:                                            # None = the cell diverged (DEC-18)
+                    params.setdefault(cell, set()).add(int(n))
             for cell, s in json.loads(sj).items():
-                secs.setdefault(cell, []).append(float(s))
-        row = dict(arm=arm, model=model, n_units=int(len(g)), wall_hours_total=float(g.wall_seconds.sum() / 3600),
+                if s is not None:
+                    secs.setdefault(cell, []).append(float(s))
+        row = dict(arm=arm, model=model, n_units=int(len(g)), n_diverged_cells=int(g.n_diverged_cells.sum()) if "n_diverged_cells" in g else 0,
+                   wall_hours_total=float(g.wall_seconds.sum() / 3600),
                    fit_hours_total=float(g.fit_seconds.sum() / 3600), seconds_per_epoch_final_mean=float(g.seconds_per_epoch_final.mean()),
                    chosen_cells=json.dumps(g.cell.value_counts().to_dict()), best_epochs=json.dumps(g.best_epoch.tolist()),
                    n_extra_final_mean=float(g.n_extra_final.mean()), gpus=json.dumps(sorted(g.gpu.unique().tolist())))
-        for cell in sorted(params, key=lambda c: (json.loads(c)["n_layers"], json.loads(c)["width"])):
+        for cell in sorted(set(params) | set(secs), key=lambda c: (json.loads(c)["n_layers"], json.loads(c)["width"])):
             c = json.loads(cell)
             label = f"{c['n_layers']}x{c['width']}"
-            row[f"n_parameters_{label}"] = sorted(params[cell])[0]
-            row[f"sec_per_epoch_{label}"] = float(np.mean(secs[cell]))
+            row[f"n_parameters_{label}"] = sorted(params[cell])[0] if cell in params else np.nan
+            row[f"sec_per_epoch_{label}"] = float(np.mean(secs[cell])) if cell in secs else np.nan
         rows.append(row)
     return pd.DataFrame(rows)
 

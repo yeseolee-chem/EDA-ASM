@@ -1,5 +1,5 @@
 diff --git a/gnn3/gnn3/training.py b/analysis/imp3/im_training.py
-index def04d1f..55951b23 100644
+index def04d1f..e6e45fdf 100644
 --- a/gnn3/gnn3/training.py
 +++ b/analysis/imp3/im_training.py
 @@ -1,6 +1,22 @@
@@ -51,7 +51,7 @@ index def04d1f..55951b23 100644
  from dataclasses import dataclass, field
  from pathlib import Path
  
-@@ -32,96 +43,66 @@ import numpy as np
+@@ -32,96 +43,74 @@ import numpy as np
  import pandas as pd
  import torch
  
@@ -121,32 +121,37 @@ index def04d1f..55951b23 100644
 -               / target_scale[K.BARRIER_INDEX]).mean()
 -    return l1 + K.IDENTITY_PENALTY_WEIGHT * penalty, l1, penalty
 -
--
++class DivergenceError(TrainingError):
++    """The training loss or the validation metric became non-finite (DEC-18): the fit diverged under the shared rules."""
+ 
 -def swap_pair_order(rows_a: np.ndarray, rows_b: np.ndarray, swap: np.ndarray):
 -    """Present pairs with ``swap`` True as (b, a). Returns (rows_a', rows_b', sign) with target' = sign * target."""
 -    return np.where(swap, rows_b, rows_a), np.where(swap, rows_a, rows_b), np.where(swap, -1.0, 1.0)
-+def code_sha256(model_kind: str) -> dict:
-+    return {name: C.sha256(C.HERE / name) for name in CODE_FILES[model_kind]}
++    def __init__(self, message: str, epoch: int, history: list):
++        super().__init__(message)
++        self.epoch, self.history = epoch, history
  
  
 -def iterate_training_batches(rng: np.random.Generator, rows_a_all: np.ndarray, rows_b_all: np.ndarray,
 -                             targets_std: torch.Tensor, batch_size: int):
 -    """One epoch of training batches (= fu2 train.epoch_batches).
-+# =========================================================================== batches with extra pairs (T-2)
-+def iterate_training_batches_extra(rng: np.random.Generator, rows_a_all: np.ndarray, rows_b_all: np.ndarray,
-+                                   targets_std: torch.Tensor, extra_rows_a: np.ndarray, extra_rows_b: np.ndarray,
-+                                   extra_targets_std: torch.Tensor, batch_size: int):
-+    """One epoch of training batches with the AP extra pairs (spec 6-2).
++def code_sha256(model_kind: str) -> dict:
++    return {name: C.sha256(C.HERE / name) for name in CODE_FILES[model_kind]}
  
 -    The pairs are put in random order and each pair is flipped to (b, a) with probability 1/2, its target negated.
--
+ 
 -    Parameters
 -    ----------
 -    rng : numpy Generator (consumed: one permutation and one uniform draw per pair, in this order)
 -    rows_a_all, rows_b_all : array [n_train] int
 -    targets_std : tensor [n_train, 4]
 -    batch_size : int
--
++# =========================================================================== batches with extra pairs (T-2)
++def iterate_training_batches_extra(rng: np.random.Generator, rows_a_all: np.ndarray, rows_b_all: np.ndarray,
++                                   targets_std: torch.Tensor, extra_rows_a: np.ndarray, extra_rows_b: np.ndarray,
++                                   extra_targets_std: torch.Tensor, batch_size: int):
++    """One epoch of training batches with the AP extra pairs (spec 6-2).
+ 
 -    Yields
 -    ------
 -    (rows_a, rows_b, targets) for each batch; targets tensor [batch, 4].
@@ -185,7 +190,7 @@ index def04d1f..55951b23 100644
  
      model: GNNPairModel
      standardizer: Standardizer
-@@ -131,16 +112,27 @@ class FitResult:
+@@ -131,16 +120,27 @@ class FitResult:
      best_validation: float
      best_validation_per_target: list | None
      seconds: float
@@ -215,7 +220,7 @@ index def04d1f..55951b23 100644
  
      Parameters
      ----------
-@@ -154,6 +146,10 @@ def train_one_fit(dataset: PairDataset, cell: dict, train_pairs, validation_pair
+@@ -154,6 +154,10 @@ def train_one_fit(dataset: PairDataset, cell: dict, train_pairs, validation_pair
      seed : int
          Resets numpy / torch random generators; also seeds the shuffling generator.
      n_epochs, patience, dropout, batch_size, log_every : see constants.py
@@ -226,7 +231,7 @@ index def04d1f..55951b23 100644
  
      Returns
      -------
-@@ -164,10 +160,6 @@ def train_one_fit(dataset: PairDataset, cell: dict, train_pairs, validation_pair
+@@ -164,10 +168,6 @@ def train_one_fit(dataset: PairDataset, cell: dict, train_pairs, validation_pair
      ------
      TrainingError
          A non-finite loss or validation value.
@@ -237,7 +242,7 @@ index def04d1f..55951b23 100644
      """
      seed_everything(seed)
      rng = np.random.default_rng(seed)
-@@ -176,17 +168,29 @@ def train_one_fit(dataset: PairDataset, cell: dict, train_pairs, validation_pair
+@@ -176,17 +176,29 @@ def train_one_fit(dataset: PairDataset, cell: dict, train_pairs, validation_pair
      target_scale = torch.tensor(standardizer.target_scale, dtype=torch.float32, device=DEVICE)
      train_targets = torch.tensor(dataset.targets_kcal[train_pairs] / standardizer.target_scale, dtype=torch.float32,
                                   device=DEVICE)
@@ -270,22 +275,39 @@ index def04d1f..55951b23 100644
              batch, index_a, index_b = make_reaction_batch(tensors, rows_a, rows_b)
              loss, l1, penalty = identity_penalty_loss(model(batch, index_a, index_b), targets, target_scale)
              optimizer.zero_grad(set_to_none=True)
-@@ -218,83 +222,46 @@ def train_one_fit(dataset: PairDataset, cell: dict, train_pairs, validation_pair
+@@ -197,14 +209,14 @@ def train_one_fit(dataset: PairDataset, cell: dict, train_pairs, validation_pair
+         record = dict(epoch=epoch, loss=float(np.mean([x[0] for x in losses])), l1=float(np.mean([x[1] for x in losses])),
+                       pen=float(np.mean([x[2] for x in losses])), t=time.time() - start)
+         if not all(np.isfinite([value for triple in losses for value in triple])):
+-            raise TrainingError(f"training loss not finite at epoch {epoch} (cell {cell})")
++            raise DivergenceError(f"training loss not finite at epoch {epoch} (cell {cell})", epoch, history)
+         if validation_pairs is not None:
+             prediction = predict_standardized(model, tensors, dataset.rows_a[validation_pairs],
+                                               dataset.rows_b[validation_pairs])
+             mae_per_target = np.abs(prediction - dataset.targets_kcal[validation_pairs] / standardizer.target_scale).mean(0)
+             record["val"] = float(mae_per_target[K.VALIDATION_INDICES].mean())
+             if not np.isfinite(record["val"]):
+-                raise TrainingError(f"validation metric not finite at epoch {epoch} (cell {cell})")
++                raise DivergenceError(f"validation metric not finite at epoch {epoch} (cell {cell})", epoch, history)
+             if record["val"] < best["value"]:
+                 best = dict(value=record["val"], epoch=epoch, state=copy.deepcopy(model.state_dict()),
+                             per_target=mae_per_target.tolist())
+@@ -218,83 +230,46 @@ def train_one_fit(dataset: PairDataset, cell: dict, train_pairs, validation_pair
              raise TrainingError(f"no finite best epoch (cell {cell})")
          model.load_state_dict(best["state"])
      return FitResult(model, standardizer, tensors, history, best["epoch"] if validation_pairs is not None else n_epochs,
 -                     best["value"], best["per_target"], time.time() - start)
 -
-+                     best["value"], best["per_target"], time.time() - start, count_parameters(model),
-+                     0 if extra_pairs is None else int(len(extra_rows_a)))
- 
+-
 -def predictions_kcal(fit: FitResult, dataset: PairDataset, pair_rows) -> np.ndarray:
 -    """ΔΔ predictions in kcal/mol of one fit: standardised output x training target scale. Returns [n_pairs, 4]."""
 -    pair_rows = np.asarray(pair_rows, dtype=int)
 -    return predict_standardized(fit.model, fit.tensors, dataset.rows_a[pair_rows], dataset.rows_b[pair_rows]) \
 -        * fit.target_scale
++                     best["value"], best["per_target"], time.time() - start, count_parameters(model),
++                     0 if extra_pairs is None else int(len(extra_rows_a)))
  
--
+ 
 -# =========================================================================== checks run after every fit
 -def check_antisymmetry(fit: FitResult, dataset: PairDataset, pair_rows, seed: int,
 -                       n_pairs: int = K.ANTISYMMETRY_CHECK_PAIRS) -> dict:
@@ -378,7 +400,7 @@ index def04d1f..55951b23 100644
      handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
      os.close(handle)
      try:
-@@ -312,11 +279,20 @@ def write_json(path: Path, record: dict) -> None:
+@@ -312,11 +287,20 @@ def write_json(path: Path, record: dict) -> None:
      os.replace(temporary, path)
  
  
@@ -399,7 +421,7 @@ index def04d1f..55951b23 100644
      if isinstance(value, np.ndarray):
          return value.tolist()
      if isinstance(value, Path):
-@@ -328,182 +304,217 @@ def environment() -> dict:
+@@ -328,182 +312,236 @@ def environment() -> dict:
      """Software and GPU versions (recorded in every result)."""
      return dict(torch=torch.__version__, cuda=torch.version.cuda, cudnn=torch.backends.cudnn.version(),
                  gpu=torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu", numpy=np.__version__,
@@ -501,6 +523,10 @@ index def04d1f..55951b23 100644
 +    extra_builder : callable(pair_rows) -> (rows_a, rows_b, targets_kcal) or None   (AP: extra pairs of one fit)
 +    fit_checks : callable(fit, stage, seed) -> dict, optional   (EQ-1; a dict with ok False raises TrainingError after
 +                 the fit record was written with the failed check)
++
++    A tuning fit that diverges (DivergenceError: non-finite loss / validation metric under the shared rules) is recorded
++    as that cell's result with val = inf and diverged = true and takes no part in the choice (DEC-18); when every cell
++    diverged, or a final fit diverges, a TrainingError stops the unit.
  
      Returns
      -------
@@ -532,6 +558,8 @@ index def04d1f..55951b23 100644
 -    tuning = []
 +    tuning, cached_fits = [], 0
      for cell_index, cell in enumerate(settings.grid):
+-        fit = train_one_fit(dataset, cell, inner_train, inner_val, seed=K.BASE_SEED, n_epochs=settings.n_epochs,
+-                            log_every=log_every)
 +        fit_path = unit_dir / f"tune_{cell_index}.json"
 +        old = _cached_fit(fit_path, fingerprint, "tune", cell_index)
 +        if old is not None:
@@ -542,9 +570,20 @@ index def04d1f..55951b23 100644
 +            print(f"  {name} cell {cell}: cached fit", flush=True)
 +            continue
 +        extra = extra_builder(inner_train) if extra_builder is not None else None
-         fit = train_one_fit(dataset, cell, inner_train, inner_val, seed=K.BASE_SEED, n_epochs=settings.n_epochs,
--                            log_every=log_every)
-+                            log_every=log_every, model_builder=model_builder, extra_pairs=extra)
++        try:
++            fit = train_one_fit(dataset, cell, inner_train, inner_val, seed=K.BASE_SEED, n_epochs=settings.n_epochs,
++                                log_every=log_every, model_builder=model_builder, extra_pairs=extra)
++        except DivergenceError as error:                                     # DEC-18: the cell is out, the unit goes on
++            result = dict(cell=cell, grid_index=cell_index, best_epoch=None, val=float("inf"), val_per_target=None,
++                          val_kcal_mae=None, epochs_run=int(error.epoch), seconds=None, seconds_per_epoch=None,
++                          n_parameters=None, n_extra_pairs=0 if extra is None else int(len(extra[0])), extra_check=None,
++                          gate_M1=None, sy=None, leak=None, diverged=True, error=str(error), ok=True,
++                          history=[dict(epoch=h["epoch"], loss=h["loss"], val=h.get("val")) for h in error.history])
++            print(f"  {name} cell {cell}: DIVERGED at epoch {error.epoch} ({error}); cell excluded", flush=True)
++            write_json(fit_path, dict(settings=fingerprint, stage="tune", index=cell_index, result=result,
++                                      environment=environment(), written=time.strftime("%Y-%m-%d %H:%M:%S")))
++            tuning.append(result)
++            continue
          leak = check_no_leak(fit, dataset, inner_train, (inner_val, test), test)
 +        extra_check = check_extra_pairs(dataset, extra, inner_train, test) if extra is not None else None
          antisymmetry = check_antisymmetry(fit, dataset, test, seed=K.BASE_SEED + cell_index)
@@ -576,6 +615,8 @@ index def04d1f..55951b23 100644
 +        tuning.append(result)
          del fit
      best = min(range(len(tuning)), key=lambda i: (tuning[i]["val"], i))        # ties: earlier grid cell
++    if not np.isfinite(tuning[best]["val"]):
++        raise TrainingError(f"{name}: every grid cell diverged ({[t.get('error') for t in tuning]})")
      cell, best_epoch = tuning[best]["cell"], tuning[best]["best_epoch"]
 +    chosen = dict(cell=cell, best_epoch=best_epoch)
      seed_predictions, finals = [], []
@@ -646,7 +687,7 @@ index def04d1f..55951b23 100644
      os.replace(temporary, parquet_path)
 -    from .data import file_sha256
 -    record = dict(name=name, settings=fingerprint, tune=tuning,
-+    all_fits = tuning + finals
++    all_fits = [f for f in tuning + finals if not f.get("diverged")]
 +    record = dict(name=name, arm=arm, model=model_label, settings=fingerprint, tune=tuning,
                    chosen=dict(cell=cell, best_epoch=best_epoch, index=best, grid_index=tuning[best]["grid_index"]),
                    final=finals, val_kcal_mae=tuning[best]["val_kcal_mae"], n_train=int(len(train)), n_test=int(len(test)),
@@ -657,6 +698,7 @@ index def04d1f..55951b23 100644
 +                  seconds_per_epoch={json.dumps(t["cell"], sort_keys=True): t["seconds_per_epoch"] for t in tuning},
 +                  seconds_per_epoch_final=float(np.mean([f["seconds_per_epoch"] for f in finals])),
 +                  n_extra_pairs=dict(tune=int(tuning[best]["n_extra_pairs"]), final=int(finals[0]["n_extra_pairs"])),
++                  diverged_cells=[dict(cell=t["cell"], epoch=t["epochs_run"], error=t["error"]) for t in tuning if t.get("diverged")],
 +                  fit_seconds=float(sum(f["seconds"] for f in all_fits)), cached_fits=cached_fits,
                    parquet_sha256=file_sha256(parquet_path), environment=environment(),
                    wall_seconds=time.time() - unit_start, host=socket.gethostname(), slurm_job=os.environ.get("SLURM_JOB_ID"))
@@ -1010,7 +1052,7 @@ index b57a0d42..2b9e5a23 100644
 +                       pair_labels=GR2_RES / "F_pairs_r.csv", split_dir=GR2_RES / "splits", split_report=GR2_RES / "S_splits_r.json",
 +                       pair_attributes=GR2_RES / "S_folds_r.csv", label_report=None)
 diff --git a/analysis/espb/compare.py b/analysis/imp3/compare.py
-index b3341b33..66fffe17 100644
+index b3341b33..f8fc918f 100644
 --- a/analysis/espb/compare.py
 +++ b/analysis/imp3/compare.py
 @@ -1,23 +1,19 @@
@@ -1073,7 +1115,7 @@ index b3341b33..66fffe17 100644
  
  
  def gnn3_evaluate():
-@@ -110,52 +109,98 @@ def add_holm(rows, scope):
+@@ -110,52 +109,101 @@ def add_holm(rows, scope):
      return rows
  
  
@@ -1199,23 +1241,26 @@ index b3341b33..66fffe17 100644
 +        params, secs = {}, {}
 +        for pj, sj in zip(g.n_parameters_json, g.seconds_per_epoch_json):
 +            for cell, n in json.loads(pj).items():
-+                params.setdefault(cell, set()).add(int(n))
++                if n is not None:                                            # None = the cell diverged (DEC-18)
++                    params.setdefault(cell, set()).add(int(n))
 +            for cell, s in json.loads(sj).items():
-+                secs.setdefault(cell, []).append(float(s))
-+        row = dict(arm=arm, model=model, n_units=int(len(g)), wall_hours_total=float(g.wall_seconds.sum() / 3600),
++                if s is not None:
++                    secs.setdefault(cell, []).append(float(s))
++        row = dict(arm=arm, model=model, n_units=int(len(g)), n_diverged_cells=int(g.n_diverged_cells.sum()) if "n_diverged_cells" in g else 0,
++                   wall_hours_total=float(g.wall_seconds.sum() / 3600),
 +                   fit_hours_total=float(g.fit_seconds.sum() / 3600), seconds_per_epoch_final_mean=float(g.seconds_per_epoch_final.mean()),
 +                   chosen_cells=json.dumps(g.cell.value_counts().to_dict()), best_epochs=json.dumps(g.best_epoch.tolist()),
 +                   n_extra_final_mean=float(g.n_extra_final.mean()), gpus=json.dumps(sorted(g.gpu.unique().tolist())))
-+        for cell in sorted(params, key=lambda c: (json.loads(c)["n_layers"], json.loads(c)["width"])):
++        for cell in sorted(set(params) | set(secs), key=lambda c: (json.loads(c)["n_layers"], json.loads(c)["width"])):
 +            c = json.loads(cell)
 +            label = f"{c['n_layers']}x{c['width']}"
-+            row[f"n_parameters_{label}"] = sorted(params[cell])[0]
-+            row[f"sec_per_epoch_{label}"] = float(np.mean(secs[cell]))
++            row[f"n_parameters_{label}"] = sorted(params[cell])[0] if cell in params else np.nan
++            row[f"sec_per_epoch_{label}"] = float(np.mean(secs[cell])) if cell in secs else np.nan
 +        rows.append(row)
      return pd.DataFrame(rows)
  
  
-@@ -169,81 +214,87 @@ def main() -> int:
+@@ -169,81 +217,87 @@ def main() -> int:
          C.write_json(C.RES / "E_report.json", dict(all_pass=False, failed=["E-0"], gates={"E-0": e0}))
          print(json.dumps(e0, indent=1))
          return 3

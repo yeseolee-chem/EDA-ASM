@@ -205,14 +205,28 @@ def gate_tuning_sy(record: dict, reference: dict) -> dict:
     """AP-4: the tuning target scale of every grid cell equals GNN3R2's (same fold, same cell)."""
     diffs = {}
     for t in record["tune"]:
+        if t.get("diverged"):
+            continue
         ref = [r for r in reference["tune"] if r["cell"] == t["cell"]]
         diffs[json.dumps(t["cell"], sort_keys=True)] = float(np.abs(np.asarray(t["sy"]) - np.asarray(ref[0]["sy"])).max()) \
             if ref else float("inf")
     return dict(gate="AP-4", max_abs=diffs, tol=C.AP_SY_TOL, ok=bool(max(diffs.values()) <= C.AP_SY_TOL))
 
 
+def finished_fits(record: dict) -> list:
+    """Tune + final fits without the diverged cells (DEC-18), which carry no gate values."""
+    return [f for f in record["tune"] + record["final"] if not f.get("diverged")]
+
+
+def gate_divergence(record: dict) -> dict:
+    """Informational: the grid cells whose tuning fit diverged (DEC-18); the unit went on with the finite cells."""
+    cells = record.get("diverged_cells") or []
+    return dict(gate="diverged", n=len(cells), cells=[f"{c['cell']['n_layers']}x{c['cell']['width']}@ep{c['epoch']}" for c in cells],
+                chosen=f"{record['chosen']['cell']['n_layers']}x{record['chosen']['cell']['width']}", ok=True)
+
+
 def gate_m1_leak_nan(record: dict, parquet: Path, label: str) -> dict:
-    fits = record["tune"] + record["final"]
+    fits = finished_fits(record)
     frame = pd.read_parquet(parquet)
     finite = bool(np.isfinite(frame[["y", "yhat", "yhat_seed_sd"]].to_numpy(float)).all())
     m1 = all(f["gate_M1"]["ok"] for f in fits)
@@ -222,7 +236,7 @@ def gate_m1_leak_nan(record: dict, parquet: Path, label: str) -> dict:
 
 
 def gate_eq1(record: dict) -> dict:
-    fits = record["tune"] + record["final"]
+    fits = finished_fits(record)
     changes = [f["fit_checks"]["max_change_kcal"] for f in fits]
     return dict(gate="EQ-1", max_change_kcal=float(max(changes)), per_fit=changes, tol=C.EQ1_TOL,
                 ok=bool(all(f["fit_checks"]["ok"] for f in fits)))
@@ -255,6 +269,8 @@ def r0_checks(record: dict, parquet: Path, fold: int) -> dict:
 def unit_summary(record: dict, gates: dict) -> dict:
     chosen_key = json.dumps(record["chosen"]["cell"], sort_keys=True)
     return dict(name=record["name"], arm=record["arm"], model=record["model"], fold=record["settings"]["fold"],
+                n_diverged_cells=len(record.get("diverged_cells") or []),
+                code_sha256=json.dumps(record["settings"].get("code_sha256")),
                 cell=f"{record['chosen']['cell']['n_layers']}x{record['chosen']['cell']['width']}",
                 best_epoch=record["chosen"]["best_epoch"], n_parameters=record["n_parameters"][chosen_key],
                 seconds_per_epoch_tune=record["seconds_per_epoch"][chosen_key],
@@ -293,11 +309,39 @@ def stopped_arms() -> list[str]:
     return list(report.get("arms_stopped") or [])
 
 
+def replace_stale(dataset, split, name: str, out_dir: Path, settings: T.UnitSettings) -> dict:
+    """--replace-stale (DEC-17/18): unit files made with another fingerprint (code sha256 after a re-registration) are
+    moved to <out_dir>/stale/<name>__<time>/ so that the unit is retrained; files with the current fingerprint stay."""
+    import shutil
+    fingerprint = json.loads(json.dumps(settings.as_dict(dataset, split), default=T._json_default))
+    unit_dir, candidates = out_dir / name, []
+    for path in [out_dir / f"{name}.json"] + sorted(unit_dir.glob("*.json")) if unit_dir.is_dir() else [out_dir / f"{name}.json"]:
+        if path.is_file():
+            candidates.append(path)
+    stale = [p for p in candidates if json.loads(p.read_text()).get("settings") != fingerprint]
+    moved = []
+    if stale:
+        target = out_dir / "stale" / f"{name}__{time.strftime('%Y%m%d_%H%M%S')}"
+        target.mkdir(parents=True, exist_ok=True)
+        for path in [out_dir / f"{name}.json", out_dir / f"{name}.parquet", out_dir / f"{name}.gates.json", unit_dir] \
+                + sorted(out_dir.glob(f"{name}__seed*.pt")):
+            if path.exists():
+                shutil.move(str(path), str(target / path.name))
+                moved.append(path.name)
+        print(f"  {name}: {len(stale)} stale fit records (other fingerprint) -> moved {moved} to {target}", flush=True)
+    return dict(stale=[str(p) for p in stale], moved=moved)
+
+
 # =========================================================================== the arms
+REPLACE_STALE = {"on": False}
+
+
 def run_ctrl(dataset, out_dir: Path, fold: int, log_every: int) -> int:
     split = dataset.fold_split(fold)
     name = C.unit_name("CTRL", fold)
     settings = T.UnitSettings(fold=fold, arm="CTRL", name=name, model_kind="GNN")
+    if REPLACE_STALE["on"]:
+        replace_stale(dataset, split, name, out_dir, settings)
     try:
         record = T.run_unit(dataset, split, name, out_dir, "CTRL", "GNN", settings, log_every=log_every)
     except T.TrainingError as error:
@@ -317,6 +361,8 @@ def run_ap(dataset, out_dir: Path, fold: int, log_every: int) -> int:
     table, table_sha = load_ap_table(fold)
     name = C.unit_name("AP", fold)
     settings = T.UnitSettings(fold=fold, arm="AP", name=name, model_kind="GNN", extra_sha256=table_sha)
+    if REPLACE_STALE["on"]:
+        replace_stale(dataset, split, name, out_dir, settings)
     try:
         record = T.run_unit(dataset, split, name, out_dir, "AP", "AP", settings, extra_builder=ap_extra_builder(dataset, table),
                             log_every=log_every)
@@ -325,7 +371,7 @@ def run_ap(dataset, out_dir: Path, fold: int, log_every: int) -> int:
         return 3
     reference = gnn3r2_unit(fold)
     gates = {"AP-3": gate_std_sha(record, reference, "AP-3"), "AP-4": gate_tuning_sy(record, reference),
-             "AP-5": gate_m1_leak_nan(record, out_dir / f"{name}.parquet", "AP-5")}
+             "AP-5": gate_m1_leak_nan(record, out_dir / f"{name}.parquet", "AP-5"), "AP-div": gate_divergence(record)}
     return 0 if write_gates(out_dir, record, gates) else 3
 
 
@@ -333,6 +379,8 @@ def run_eq(dataset, out_dir: Path, fold: int, log_every: int) -> int:
     split = dataset.fold_split(fold)
     name = C.unit_name("EQ", fold)
     settings = T.UnitSettings(fold=fold, arm="EQ", name=name, model_kind="EQ")
+    if REPLACE_STALE["on"]:
+        replace_stale(dataset, split, name, out_dir, settings)
 
     def fit_checks(fit, stage, seed):
         return check_invariance(fit.model, fit.standardizer, dataset, split.test, seed=seed)
@@ -346,7 +394,8 @@ def run_eq(dataset, out_dir: Path, fold: int, log_every: int) -> int:
     selftest = C.read_json(C.EQ_SELFTEST) if C.EQ_SELFTEST.is_file() else {}
     gates = {"EQ-1": gate_eq1(record), "EQ-2": dict(gate="EQ-2", source=str(C.EQ_SELFTEST),
                                                    ok=bool((selftest.get("EQ-2") or {}).get("ok", False))),
-             "EQ-3": gate_std_sha(record, reference, "EQ-3"), "EQ-4": gate_m1_leak_nan(record, out_dir / f"{name}.parquet", "EQ-4")}
+             "EQ-3": gate_std_sha(record, reference, "EQ-3"), "EQ-4": gate_m1_leak_nan(record, out_dir / f"{name}.parquet", "EQ-4"),
+             "EQ-div": gate_divergence(record)}
     return 0 if write_gates(out_dir, record, gates) else 3
 
 
@@ -365,6 +414,8 @@ def run_lc(dataset, out_dir: Path, fold: int, log_every: int, only: list[str] | 
             record_split = C.read_json(path)
             split = T.split_from_record(dataset, record_split, name)
             settings = T.UnitSettings(fold=fold, arm="LC", name=name, model_kind="GNN", lc_split_sha256=C.sha256(path))
+            if REPLACE_STALE["on"]:
+                replace_stale(dataset, split, name, out_dir, settings)
             try:
                 record = T.run_unit(dataset, split, name, out_dir, "LC", C.lc_model(pp, rep), settings, log_every=log_every)
             except T.TrainingError as error:
@@ -373,7 +424,8 @@ def run_lc(dataset, out_dir: Path, fold: int, log_every: int, only: list[str] | 
                 continue
             gates = {"LC-M1": gate_m1_leak_nan(record, out_dir / f"{name}.parquet", "LC-M1"),
                      "LC-split": dict(gate="LC-split", n_cores=len(record_split["cores"]), frac=record_split["frac"],
-                                      rep=record_split["rep"], n_train=record["n_train"], ok=True)}
+                                      rep=record_split["rep"], n_train=record["n_train"], ok=True),
+                     "LC-div": gate_divergence(record)}
             if not write_gates(out_dir, record, gates):
                 failed.append(name)
     return 3 if failed else 0
@@ -470,9 +522,12 @@ def main() -> int:
     parser.add_argument("--selftest", action="store_true", help="EQ-1 / EQ-2 before training (arm EQ)")
     parser.add_argument("--smoke", action="store_true", help="tiny run into $IM/smoke (before pre-registration)")
     parser.add_argument("--units", default="", help="LC: comma-separated unit names to run (default all 9 of the fold)")
+    parser.add_argument("--replace-stale", action="store_true",
+                        help="move unit files made with another fingerprint (code changed and re-registered) aside and retrain")
     parser.add_argument("--out", type=Path, default=C.UNITS)
     parser.add_argument("--log-every", type=int, default=50)
     args = parser.parse_args()
+    REPLACE_STALE["on"] = bool(args.replace_stale)
     if args.fold_from_array:
         args.fold = int(os.environ["SLURM_ARRAY_TASK_ID"])
         if args.fold not in range(K.N_FOLDS):
