@@ -1,0 +1,280 @@
+{
+ "spec": "docs/specs/IMP3.md 5",
+ "written": "2026-11-30 19:34:00",
+ "slurm_job": "1105237",
+ "arms": [
+  {
+   "arm": "AP",
+   "changed": "\ud559\uc2b5 \uc9dd: \uae30\uc900 \uc9dd(H\u00b7Ph\u00b7anchor \uae30\uc900)\uc5d0 \ub354\ud574, \uac19\uc740 \uacc4\uc5f4 \uc548\uc5d0\uc11c \ub9cc\ub4e4 \uc218 \uc788\ub294 \ubaa8\ub4e0 \uc9dd\uc744 \ud559\uc2b5\uc5d0 \ub123\ub294\ub2e4",
+   "kept": "\ubaa8\ub378, \uc785\ub825, \ubd84\ud560, \uac80\uc99d \uc9dd, test \uc9dd, \ud45c\uc900\ud654"
+  },
+  {
+   "arm": "EQ",
+   "changed": "\ubaa8\ub378\uc758 \uc6d0\uc790 \uce35: \uac70\ub9ac\ub9cc \uc4f0\ub294 \uce35\uc744 \ubc29\ud5a5(\ubca1\ud130)\uae4c\uc9c0 \uc4f0\ub294 \uce35\uc73c\ub85c \ubc14\uafbc\ub2e4",
+   "kept": "\ud559\uc2b5 \uc9dd, \uc785\ub825, \ubd84\ud560, \uc77d\uc5b4\ub0b4\uae30, \uba38\ub9ac, \ud559\uc2b5 \uaddc\uce59"
+  },
+  {
+   "arm": "LC",
+   "changed": "\ud559\uc2b5 core \uc218: 25 / 50 / 75 %\ub85c \uc904\uc5ec \ud559\uc2b5 \uace1\uc120\uc744 \uadf8\ub9b0\ub2e4 (100 % = GNN3R2)",
+   "kept": "\ubaa8\ub378, \uc785\ub825, test \uc9dd"
+  }
+ ],
+ "excluded": [
+  {
+   "item": "\uc0c8 DFT\u00b7xTB \uacc4\uc0b0",
+   "why": "0-3\uc808"
+  },
+  {
+   "item": "AP\uc640 EQ\ub97c \ud569\uce5c \ubaa8\ub378",
+   "why": "\ud55c \ubc88\uc5d0 \ud558\ub098\ub9cc \ubc14\uafbc\ub2e4"
+  },
+  {
+   "item": "grid\u00b7\ud559\uc2b5 \uaddc\uce59 \ubcc0\uacbd",
+   "why": "GNN3R2\uc640 \uac19\uac8c \ub454\ub2e4 (gnn3/gnn3/constants.py)"
+  },
+  {
+   "item": "GNN3R2 \uc7ac\ud559\uc2b5",
+   "why": "CV \uc608\uce21\uc744 \uae30\uc900\uc73c\ub85c \uadf8\ub300\ub85c \uc4f4\ub2e4; R0\uc5d0\uc11c fold 4 \ud558\ub098\ub9cc \uc7ac\ud604 \uac80\uc0ac"
+  },
+  {
+   "item": "\uc774\uc804 \uacb0\uacfc \uc0ad\uc81c",
+   "why": "\ub300\uccb4\ud558\ub294 \uc774\uc804 \ud310\uc774 \uc5c6\ub2e4"
+  }
+ ],
+ "rules": {
+  "code": "im_training.py (copy of gnn3/gnn3/training.py, T-1..T-7)",
+  "grid": "L {4,6} x W {64,128}",
+  "seeds": [
+   20261019,
+   20261020,
+   20261021,
+   20261022,
+   20261023
+  ],
+  "tune_seed": 20261019,
+  "patience": 30,
+  "max_epochs": 300,
+  "batch": 64,
+  "lr": 0.001,
+  "wd": 0.0001,
+  "dropout": 0.1,
+  "lam": 0.1
+ },
+ "ap": {
+  "table": "(fam, b_rxn) groups of the fold's training pairs, p < q -> (a_p, a_q), targets target(p) - target(q)",
+  "epoch_rule": "pick n of m extras without replacement, concat after the n reference pairs, permutation, swap",
+  "rng_order": [
+   "choice",
+   "permutation",
+   "random"
+  ],
+  "standardisation": "reference training pairs only",
+  "gates": [
+   "AP-3 std_sha256 = GNN3R2",
+   "AP-4 tuning sy = GNN3R2 (1e-12)",
+   "AP-5 M-1, leak, NaN"
+  ]
+ },
+ "eq": {
+  "layer": "PaiNN-style message + update on the bond graph, scalars s (W) and vectors v (W x 3)",
+  "edge": "Embedding(3, W)[type] + MLP(RBF32(d))",
+  "readout": "masked sum | attention pool | Linear(182 -> W)",
+  "layer_norm": "scalars only (GNN3's)",
+  "gates": [
+   "EQ-1 O(3) + translation invariance 1e-6",
+   "EQ-2 terminal-atom 30 deg",
+   "EQ-3 std_sha256 = GNN3R2",
+   "EQ-4 M-1, leak, NaN"
+  ],
+  "determinism": "torch.use_deterministic_algorithms(True), CUBLAS_WORKSPACE_CONFIG=:4096:8 (EQ processes only)"
+ },
+ "lc": {
+  "fracs": [
+   25,
+   50,
+   75
+  ],
+  "reps": [
+   0,
+   1,
+   2
+  ],
+  "seed": "20261130 + 100 * fold + rep",
+  "n_f": "floor(f * |C_k| + 0.5)",
+  "inner": "first GroupKFold(4, core) split",
+  "hundred_percent": "GNN3R2 CV predictions"
+ },
+ "primary": {
+  "set": "P_main",
+  "pos": "all",
+  "targets": [
+   "strain",
+   "inter",
+   "solv",
+   "barrier"
+  ],
+  "statistic": "MAE(arm) - MAE(GNN3)",
+  "arms": [
+   "AP",
+   "EQ"
+  ],
+  "test": "gnn3.metrics.bootstrap_mae_difference, core bootstrap",
+  "n": 2000,
+  "seed": 20261019,
+  "holm": "per arm over the 4 targets",
+  "target_verdict": "d < 0 & Holm p < 0.05 -> improved; d > 0 & Holm p < 0.05 -> worse; else no difference",
+  "arm_verdict": "barrier improved and no channel worse -> candidate; else not adopted"
+ },
+ "lc_verdict": {
+  "fit": "log MAE = alpha - beta log(cores), 4 mean points, least squares",
+  "d75": "per rep MAE(LC75_r) - MAE(GNN3) with core bootstrap CI",
+  "rule": "still decreasing = >= 2 of 3 reps with d75 > 0 and CI excluding 0; else flat",
+  "extrapolation": "2 x cores from the fit, reported as extrapolation, not measured"
+ },
+ "p_gates": {
+  "P-1": true,
+  "P-2": true,
+  "P-3": true,
+  "P-4": true,
+  "P-5": true,
+  "P-6": true,
+  "P-7": true
+ },
+ "p_all_pass": true,
+ "p_arms_stopped": [],
+ "p_report_sha256": "a9fc9ef4bf2765f1cb4eb4aa447ee63c79c6729b065b3c9530ed3fe70ec2fd43",
+ "p_counts": {
+  "groups": 332,
+  "extra": {
+   "0": 144271,
+   "1": 139262,
+   "2": 146548,
+   "3": 147643,
+   "4": 133955
+  },
+  "cores": {
+   "0": 42,
+   "1": 42,
+   "2": 40,
+   "3": 43,
+   "4": 39
+  }
+ },
+ "sha256": {
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/im_common.py": "66986663574f209dfd7ee57f362c931a25a68e554783728b0ef403f180889530",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/im_training.py": "90cb4401ae958a2cec27adba5c40766336f6527c0ba2dedadb5eb77c4c09e4e5",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/eq_model.py": "d7e5128e11fc141659aa2a57d708cb3cbec539e66626ac77a74a23ccd049a448",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/train_unit.py": "5b97a2b83c0e161d96b7c978cdeabee8d226066e5b10862a33da06cf0b03ee21",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/collect.py": "8b17beb309b6dc8d74884739eb92f9c0dacfcf4448bef897a26bde114ef0935a",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/compare.py": "1e1dc1e5e21286d26c5296295650748ae83e04843f6fb2a427e77bd6cbcbf5a1",
+  "/gpfs/tmp_cpu2/yeseo1ee/imp3/P/ap_pairs_f0.parquet": "935ec3ff2c4443a1e294dd4e740675a3fcfe10c0b186417bda08f6183707d388",
+  "/gpfs/tmp_cpu2/yeseo1ee/imp3/P/ap_pairs_f1.parquet": "62167b75b7b0b3b050320e4f076603d806b42495399a8380822a61fcb23d039f",
+  "/gpfs/tmp_cpu2/yeseo1ee/imp3/P/ap_pairs_f2.parquet": "af37222fbb9de6cc33e478bccfbd05fac53557b333902547c568cdf72e8cb95d",
+  "/gpfs/tmp_cpu2/yeseo1ee/imp3/P/ap_pairs_f3.parquet": "318f25b9850a6f618582164eb0c08ee74545770b476341bb3925592ac8753f31",
+  "/gpfs/tmp_cpu2/yeseo1ee/imp3/P/ap_pairs_f4.parquet": "bf428ae615d3032b702497241d6b164204b0673d62d652964d532ed6d009b5bf",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC25_r0__f0.json": "f85e6608c9893c13f93438e9161e80223493bb7f579c39fdd64f32cc9e50995a",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC25_r0__f1.json": "8a63901be8f8dd3a56490866eb941b44f7e53103d4569c537e670653ca339a69",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC25_r0__f2.json": "9ea54d70cdfb641748c2faa449cf00941f49f8eca4115c53ed6c19837cd3ab41",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC25_r0__f3.json": "34ad4bad0ecc5752bf650fe010fd3f2d8e12ae5240e70d41ab9d7a920e271640",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC25_r0__f4.json": "6929f1b94ae5b7cf6fa44aace215574cbf72c4e7a6937055b1ed54a15e58bc5c",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC25_r1__f0.json": "da25d3b6153a0a0033536535491c4f206e0a9f915d1f563f9437cd88ca64dd24",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC25_r1__f1.json": "df7441e8cd0b7c3adea7f3386ca0e4f6a54d036b057f39dbfaa0ecb71bbd5a21",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC25_r1__f2.json": "b3c72894e1be241cc76fc0bc2dda1025d5d4bf5347e7567f86db27f131dcd592",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC25_r1__f3.json": "c301738abdb9c990f3450989099caf73033d821cea2d7c3327b56e43b84af94b",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC25_r1__f4.json": "686c7d6b061af35709ee46188779fc6994db62ed7f2c63885e01f67f36d02644",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC25_r2__f0.json": "1a120799106cc7ffecbfde92f2a19da1867064b86944503e1037293b324db225",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC25_r2__f1.json": "42d74a9199d3ad2c86f6d41a61844d55e83f8c543216f1e8c9ba842cec2a7af9",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC25_r2__f2.json": "1e0baeeed8e48e5d976193f1e98f816f512792e48ad6335d66a9dcc9267777ce",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC25_r2__f3.json": "47168dd2c824fa2ced564c4db9c50ca5c206fa4b8e844228de4ac747721faae8",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC25_r2__f4.json": "7f3b945677e6422dce60b164d05a7b72dc5b1d787cf794d8bab752c08a831453",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC50_r0__f0.json": "d2de6493222f77447234e3abd700ae886dca0b06f8f0584f9fed6befb2ff7112",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC50_r0__f1.json": "9ce4be12d66dd2dd8d2dd2a7791e253e7a6e5305b287c918d3226dd689e2cf6d",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC50_r0__f2.json": "7a0d13b2b68a6336500ab3df06513a69d178cce72aaef8651ff7029169649d5c",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC50_r0__f3.json": "1e672fd9c92b502d65ff4d66da10350daccd12a57779151557594a1c4028ccbc",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC50_r0__f4.json": "8a3c726319dc538449254459c32609124e1d10140e5ee0e3f9dfdd76f86642be",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC50_r1__f0.json": "f4a817a6238b0f513170ca818c1d8a1d3ff350afa6945f473e351a69323f7c75",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC50_r1__f1.json": "83dadfc3cc863683a623e4c39fcea536f8f1f8b5935973abffdbe39608fe98d8",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC50_r1__f2.json": "e333f043ae2fb7e83663fa5c8acb1b85456f4318082cd98e3c94b18677b4b259",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC50_r1__f3.json": "049ada0df99c9f3e5b4de6bfd1d1fed93cba957c104f0ca20d6b2c1e1a78fba9",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC50_r1__f4.json": "f429749a62ce4972502a17d9bba2e43e7a71cd3a94709fedb93ea975586160c5",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC50_r2__f0.json": "d6da0068a93c611bef3e03ece86d99c46917a4842a09d4a8222b66a415b55f4b",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC50_r2__f1.json": "39a432533b216c0c832a4e52263a76e6c3fa3fcf13e88c69383004bc1777e51f",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC50_r2__f2.json": "0b8a314e4ee4c368567ff36bb3211bbcd7b3c6cb9e079516687606247649122a",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC50_r2__f3.json": "eecc8468e5ea0405b772a7716c3c919f26692f84dad5c53b7ad35d52b8851697",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC50_r2__f4.json": "7fe4641f4b03477d160f45a2c7e277c70a39d8b42434d2c4a023574c3316e086",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC75_r0__f0.json": "8b5795a5b7038b2f119f116f4383e58fa47ed084c9e7134de08cb731bbfe917e",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC75_r0__f1.json": "479c706fc3c06bf038c015fac133471bca0fb1cb082a38abf1b4bdcd128f183b",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC75_r0__f2.json": "1ee69a8e28473a8d85670359535bbc204dc8e44ea9e965b58c88e0925fa925ab",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC75_r0__f3.json": "0a765721c08c9a734f16e05de26d2a48cb77e477ab252bf79678b61ba176cfed",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC75_r0__f4.json": "05dd4645efbdacca1f7edf5e95029ecd6bc99eee1e7b6bb91346ad711082fe1e",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC75_r1__f0.json": "33d558737dcb785ada5ea1200221aa7124fee86e1ed19b770d849d87a851ba60",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC75_r1__f1.json": "940d4da66e152b7d2e0106b6d63606c4aa7c6fcf7b6a6a4185a8ae6e7fe4c2ff",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC75_r1__f2.json": "adb62df4e5a5fb43451eef6210cb692e41da84d2918a0846879d3d0a14b17e28",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC75_r1__f3.json": "fca8e6ddf99d9beec30bd6bf879bf9597e40b816c69fecabb98689d4e634823b",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC75_r1__f4.json": "23cded75ccd7430e8304ce717fca279bfab08b4525e8204fb352c24d624f06d1",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC75_r2__f0.json": "935caafd3ca5535423c4d56ef288af26e667f9502732958aeb8ca984be0f5d2a",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC75_r2__f1.json": "8817242fb63fcb78fdb724c2f6827c748ac7adf96782a82f7804c2e4e0944c14",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC75_r2__f2.json": "09c69c02bbbd35aa08608eda1f1bdb72a0a6489bb9ae6b4ed3694d884e1f36d4",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC75_r2__f3.json": "cc887e4b0d2e9536aa20969c7becd5cf0a3a30e9568d658b256409787b3bc4f4",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/lc_splits/LC75_r2__f4.json": "0756e8c9c3e51c57d53089ef751d36ca53432193e617714418dc6596fb75e950",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-imp3/analysis/imp3/results/P_lc_splits.json": "5374237854cc818228db36e37b2d92b63fdcbf05203ea7a419eb484c6b3d7dd7"
+ },
+ "copies": [
+  {
+   "original": "gnn3/gnn3/training.py",
+   "copy": "analysis/imp3/im_training.py",
+   "original_sha256": "bbd6e6c050eb6039ac00350af258051db204368a6c428dcca1e2c6029bb61a76",
+   "copy_sha256": "90cb4401ae958a2cec27adba5c40766336f6527c0ba2dedadb5eb77c4c09e4e5",
+   "original_in_origin_espb": true,
+   "diff_lines": 535
+  },
+  {
+   "original": "analysis/gnn3r2/gr_common.py",
+   "copy": "analysis/imp3/im_common.py",
+   "original_sha256": "d11d5e2a1b8072b12cfa4fc25da5c2cea3e6588e8a205da29d547072b943c1ce",
+   "copy_sha256": "66986663574f209dfd7ee57f362c931a25a68e554783728b0ef403f180889530",
+   "original_in_origin_espb": true,
+   "diff_lines": 223
+  },
+  {
+   "original": "analysis/espb/compare.py",
+   "copy": "analysis/imp3/compare.py",
+   "original_sha256": "71ba9a0048d92e170a94268ef6935b0bc2083f84cacb4c865a2981da792285e5",
+   "copy_sha256": "1e1dc1e5e21286d26c5296295650748ae83e04843f6fb2a427e77bd6cbcbf5a1",
+   "original_in_origin_espb": true,
+   "diff_lines": 289
+  },
+  {
+   "original": "analysis/espb/figures.py",
+   "copy": "analysis/imp3/figures.py",
+   "original_sha256": "5bbc68124a3e4b6ed15badfc8f21cb09b7fd49b98c4518afb8b4d09e733be6f1",
+   "copy_sha256": "e7950f4812281881718030930e29b85d220c5fcfa13628af55e486f7fdf866a6",
+   "original_in_origin_espb": true,
+   "diff_lines": 268
+  },
+  {
+   "original": "gnn3/jobs/run.slurm",
+   "copy": "analysis/imp3/jobs/run.slurm",
+   "original_sha256": "6daa72bebfc0b739f15a88f8cf693400f1a5beb2b2016b604af9329b711b11b1",
+   "copy_sha256": "20b9b9bf1e4c753208de4d49176f90ea26c2f03f61b04d53c220cac3fdfee28c",
+   "original_in_origin_espb": true,
+   "diff_lines": 3
+  },
+  {
+   "original": "analysis/espb/jobs/py.slurm",
+   "copy": "analysis/imp3/jobs/py.slurm",
+   "original_sha256": "9c4e9df672345b5c6d5584537a5d2ff5f17b970411a00d64a74c131eadcd11d8",
+   "copy_sha256": "6f95cfd0947c0ad6867864654bbdb486933fd842f356be1cdf118e1fd0064b51",
+   "original_in_origin_espb": true,
+   "diff_lines": 2
+  },
+  {
+   "original": "analysis/espb/jobs/env.sh",
+   "copy": "analysis/imp3/jobs/env.sh",
+   "original_sha256": "ccd70d036f135bf4ca4343c62284b2e869e2bac4ec7f619e1c5c2df03b69e699",
+   "copy_sha256": "f9a615d215c43ca0d5097d40f1482e483282c92abc3d261bd5b35bf6d7a8ec4c",
+   "original_in_origin_espb": true,
+   "diff_lines": 2
+  }
+ ]
+}

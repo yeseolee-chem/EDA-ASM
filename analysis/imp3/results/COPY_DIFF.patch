@@ -1,0 +1,1754 @@
+diff --git a/gnn3/gnn3/training.py b/analysis/imp3/im_training.py
+index def04d1f..55951b23 100644
+--- a/gnn3/gnn3/training.py
++++ b/analysis/imp3/im_training.py
+@@ -1,6 +1,22 @@
+-"""Training GNN3: the loss, one fit with early stopping, the cross-validation unit and the final model.
+-
+-Rules (identical to the published runs, see constants.py):
++"""Training GNN3: one fit with early stopping and the per-unit tune / final procedure.
++
++IMP3 copy of gnn3/gnn3/training.py (docs/specs/IMP3.md 3-3). Changed against the original, nothing else:
++    T-1  train_one_fit(..., model_builder=build_model, extra_pairs=None): with both defaults the operations and the
++         random-number calls are exactly the original ones (checked by R0);
++    T-2  iterate_training_batches_extra: the AP epoch rule of spec 6-2 (used only when extra_pairs is given; without
++         extra pairs the original iterate_training_batches is called);
++    T-3  run_unit(dataset, split, name, out_dir, arm, ...) replaces run_cross_validation_unit(dataset, fold, out_dir);
++         split_from_record builds a FoldSplit from any split record (LC);
++    T-4  fit-level cache: <out_dir>/<name>/tune_<i>.json, final_<j>.json + .npy, <out_dir>/<name>__seed<j>.pt;
++    T-5  UnitSettings.as_dict adds code "imp3-1", arm, name, model kind, extra-pair / LC split sha256 and the sha256 of
++         this file (and eq_model.py for EQ), so a code fix after pre-registration refuses every cached fit;
++    T-6  save_model_file records model "GNN" or "EQ";
++    T-7  unit json adds n_parameters, seconds per epoch, n_extra_pairs.
++seed_everything, identity_penalty_loss, swap_pair_order, iterate_training_batches, check_antisymmetry, check_no_leak and
++predictions_kcal are IMPORTED from gnn3.training (spec 3-3 last bullet); PairDataset / Standardizer / FoldSplit from
++gnn3.data; the model from gnn3.model. train_one_fit is the original fit loop with the two extra arguments.
++
++Rules (identical to the published runs, see gnn3/gnn3/constants.py):
+     * standardise features with the training reactions, targets with the training pairs (``Standardizer``);
+     * loss = mean |f - y| (standardised) + 0.1 * mean |barrier - (strain + inter + solv)| / s_barrier (kcal scale);
+     * AdamW (lr 1e-3, weight decay 1e-4), cosine learning-rate decay over 300 epochs, dropout 0.1, 64 pairs per step;
+@@ -10,11 +26,6 @@ Rules (identical to the published runs, see constants.py):
+       inner-validation pairs; the cell with the lowest validation metric (mean of the 4 standardised MAEs) wins;
+     * final: the winning cell is retrained on all outer-training pairs for exactly its best epoch count, with 5 seeds;
+       the test prediction is the mean of the 5 (their standard deviation = "seed spread").
+-
+-This file re-implements fu2/train.py (fit, epoch_batches, orient, loss_fn, seed_all, gate_m1), deploy/train_tf.py
+-(leak_check, kcal, std_sha) and ch3m/train_m.py (run_unit, choose_final_grid, train_final) for the GNN in 3-channel
+-mode. The random-number calls (seed setting, shuffling, order flips, dropout) happen in the same order and number as in
+-the original, which is what makes a re-run bit-identical on the same GPU (equivalence check E-3).
+ """
+ from __future__ import annotations
+ 
+@@ -22,9 +33,9 @@ import copy
+ import json
+ import os
+ import socket
++import sys
+ import tempfile
+ import time
+-from collections import Counter
+ from dataclasses import dataclass, field
+ from pathlib import Path
+ 
+@@ -32,96 +43,66 @@ import numpy as np
+ import pandas as pd
+ import torch
+ 
+-from . import constants as K
+-from .data import PairDataset, Standardizer, default_device, list_sha256
+-from .model import GNNPairModel, build_model, make_reaction_batch, predict_standardized
++sys.dont_write_bytecode = True
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++import im_common as C  # noqa: E402
+ 
+-# Deterministic cuDNN kernels (= fu2/train.py module settings): needed for run-to-run identical GPU results.
++C.import_gnn3()
++from gnn3 import constants as K  # noqa: E402
++from gnn3.data import FoldSplit, PairDataset, Standardizer, default_device, file_sha256, list_sha256  # noqa: E402
++from gnn3.model import GNNPairModel, build_model, make_reaction_batch, predict_standardized  # noqa: E402
++from gnn3.training import (check_antisymmetry, check_no_leak, identity_penalty_loss,  # noqa: E402
++                           iterate_training_batches, predictions_kcal, seed_everything, swap_pair_order)
++
++# Deterministic cuDNN kernels (= fu2/train.py module settings, also set by gnn3.training on import).
+ torch.backends.cudnn.deterministic = True
+ torch.backends.cudnn.benchmark = False
+ 
+ DEVICE = default_device()
+-CODE_VERSION = "gnn3-clean-1"
++CODE_VERSION = "imp3-1"                                  # T-5 (the original was "gnn3-clean-1")
+ PREDICTION_COLUMNS = ["pair_id", "ref_kind", "pos", "fold", "rung", "arm", "model", "target", "y", "yhat", "base", "beta",
+                       "yhat_seed_sd"]                  # = the original K_predictions / KM_predictions columns
++CODE_FILES = {"GNN": ("im_training.py",), "EQ": ("im_training.py", "eq_model.py")}      # T-5 code identity per model kind
+ 
+ 
+ class TrainingError(RuntimeError):
+     """A fit produced non-finite numbers, a check failed, or a cached result does not match the current settings."""
+ 
+ 
+-# =========================================================================== loss and batches
+-def seed_everything(seed: int) -> None:
+-    """Seed numpy's global generator and torch's CPU and CUDA generators (= fu2 train.seed_all)."""
+-    np.random.seed(seed)
+-    torch.manual_seed(seed)
+-    torch.cuda.manual_seed_all(seed)
+-
+-
+-def identity_penalty_loss(prediction_std: torch.Tensor, target_std: torch.Tensor, target_scale: torch.Tensor):
+-    """Training loss of one batch (= fu2 train.loss_fn in 3-channel mode).
+-
+-    Parameters
+-    ----------
+-    prediction_std, target_std : tensor [n_pairs, 4]
+-        Model output and target in standardised units (target / target_scale).
+-    target_scale : tensor [4]
+-        Training-pair standard deviation of each target (kcal/mol).
+-
+-    Returns
+-    -------
+-    (loss, l1, penalty) : scalar tensors
+-        l1 = mean absolute error (standardised); penalty = mean |barrier - (strain + inter + solv)| on the kcal scale
+-        divided by the barrier scale; loss = l1 + IDENTITY_PENALTY_WEIGHT * penalty.
+-
+-    Notes
+-    -----
+-    The labels obey strain + inter + solv = barrier (up to < 0.1 kcal/mol), but the network predicts the barrier as its
+-    own output. The penalty keeps the four predictions physically consistent without forcing the barrier to be a sum.
+-    """
+-    l1 = (prediction_std - target_std).abs().mean()
+-    prediction_kcal = prediction_std * target_scale
+-    penalty = ((prediction_kcal[:, K.BARRIER_INDEX] - prediction_kcal[:, K.CHANNEL_INDICES].sum(1)).abs()
+-               / target_scale[K.BARRIER_INDEX]).mean()
+-    return l1 + K.IDENTITY_PENALTY_WEIGHT * penalty, l1, penalty
+-
+-
+-def swap_pair_order(rows_a: np.ndarray, rows_b: np.ndarray, swap: np.ndarray):
+-    """Present pairs with ``swap`` True as (b, a). Returns (rows_a', rows_b', sign) with target' = sign * target."""
+-    return np.where(swap, rows_b, rows_a), np.where(swap, rows_a, rows_b), np.where(swap, -1.0, 1.0)
++def code_sha256(model_kind: str) -> dict:
++    return {name: C.sha256(C.HERE / name) for name in CODE_FILES[model_kind]}
+ 
+ 
+-def iterate_training_batches(rng: np.random.Generator, rows_a_all: np.ndarray, rows_b_all: np.ndarray,
+-                             targets_std: torch.Tensor, batch_size: int):
+-    """One epoch of training batches (= fu2 train.epoch_batches).
++# =========================================================================== batches with extra pairs (T-2)
++def iterate_training_batches_extra(rng: np.random.Generator, rows_a_all: np.ndarray, rows_b_all: np.ndarray,
++                                   targets_std: torch.Tensor, extra_rows_a: np.ndarray, extra_rows_b: np.ndarray,
++                                   extra_targets_std: torch.Tensor, batch_size: int):
++    """One epoch of training batches with the AP extra pairs (spec 6-2).
+ 
+-    The pairs are put in random order and each pair is flipped to (b, a) with probability 1/2, its target negated.
+-
+-    Parameters
+-    ----------
+-    rng : numpy Generator (consumed: one permutation and one uniform draw per pair, in this order)
+-    rows_a_all, rows_b_all : array [n_train] int
+-    targets_std : tensor [n_train, 4]
+-    batch_size : int
+-
+-    Yields
+-    ------
+-    (rows_a, rows_b, targets) for each batch; targets tensor [batch, 4].
++    With n reference pairs and a pool of m extra pairs: 1. ``pick = rng.choice(m, size=min(n, m), replace=False)``;
++    2. the reference pairs are followed by the picked extra pairs (length n + |pick|); 3. ``order = rng.permutation``,
++    ``swap = rng.random < 0.5`` over that list; 4. batches of ``batch_size``, swapped pairs presented as (b, a) with the
++    target negated. The rng calls happen in the order 1 -> 3. All targets share the same ``target_scale``.
+     """
+-    n_pairs = len(rows_a_all)
+-    order, swap = rng.permutation(n_pairs), rng.random(n_pairs) < 0.5
+-    for start in range(0, n_pairs, batch_size):
++    n_pairs, n_extra = len(rows_a_all), len(extra_rows_a)
++    pick = rng.choice(n_extra, size=min(n_pairs, n_extra), replace=False)
++    rows_a_epoch = np.concatenate([rows_a_all, extra_rows_a[pick]])
++    rows_b_epoch = np.concatenate([rows_b_all, extra_rows_b[pick]])
++    targets_epoch = torch.cat([targets_std, extra_targets_std[torch.as_tensor(pick, device=extra_targets_std.device)]])
++    n_total = len(rows_a_epoch)
++    order, swap = rng.permutation(n_total), rng.random(n_total) < 0.5
++    for start in range(0, n_total, batch_size):
+         chosen = order[start:start + batch_size]
+-        rows_a, rows_b, sign = swap_pair_order(rows_a_all[chosen], rows_b_all[chosen], swap[chosen])
+-        targets = targets_std[torch.as_tensor(chosen, device=targets_std.device)] * torch.as_tensor(
+-            sign[:, None], dtype=targets_std.dtype, device=targets_std.device)
++        rows_a, rows_b, sign = swap_pair_order(rows_a_epoch[chosen], rows_b_epoch[chosen], swap[chosen])
++        targets = targets_epoch[torch.as_tensor(chosen, device=targets_epoch.device)] * torch.as_tensor(
++            sign[:, None], dtype=targets_epoch.dtype, device=targets_epoch.device)
+         yield rows_a, rows_b, targets
+ 
+ 
+-# =========================================================================== one fit
++# =========================================================================== one fit (T-1)
+ @dataclass
+ class FitResult:
+-    """Outcome of ``train_one_fit``."""
++    """Outcome of ``train_one_fit`` (= gnn3.training.FitResult + n_parameters, n_extra_pairs)."""
+ 
+     model: GNNPairModel
+     standardizer: Standardizer
+@@ -131,16 +112,27 @@ class FitResult:
+     best_validation: float
+     best_validation_per_target: list | None
+     seconds: float
++    n_parameters: int = 0                                # T-7
++    n_extra_pairs: int = 0                               # T-7
+ 
+     @property
+     def target_scale(self) -> np.ndarray:
+         return self.standardizer.target_scale
+ 
++    @property
++    def seconds_per_epoch(self) -> float:
++        return self.seconds / max(1, len(self.history))
++
++
++def count_parameters(model: torch.nn.Module) -> int:
++    return int(sum(p.numel() for p in model.parameters() if p.requires_grad))
++
+ 
+ def train_one_fit(dataset: PairDataset, cell: dict, train_pairs, validation_pairs=None, seed: int = K.BASE_SEED,
+                   n_epochs: int = K.MAX_EPOCHS, patience: int = K.PATIENCE_EPOCHS, dropout: float = K.DROPOUT,
+-                  batch_size: int = K.BATCH_SIZE_PAIRS, log_every: int | None = None) -> FitResult:
+-    """Train one network on ``train_pairs`` (= fu2 train.fit).
++                  batch_size: int = K.BATCH_SIZE_PAIRS, log_every: int | None = None, model_builder=build_model,
++                  extra_pairs=None) -> FitResult:
++    """Train one network on ``train_pairs`` (= gnn3.training.train_one_fit = fu2 train.fit).
+ 
+     Parameters
+     ----------
+@@ -154,6 +146,10 @@ def train_one_fit(dataset: PairDataset, cell: dict, train_pairs, validation_pair
+     seed : int
+         Resets numpy / torch random generators; also seeds the shuffling generator.
+     n_epochs, patience, dropout, batch_size, log_every : see constants.py
++    model_builder : callable(cell, token_width, n_global, n_outputs, dropout) -> nn.Module   (T-1; default = GNN3)
++    extra_pairs : (rows_a, rows_b, targets_kcal) arrays, optional   (T-1; AP: the epoch rule of spec 6-2)
++        Extra training pairs given as reaction rows and kcal/mol targets [m, 4]; they take no part in the
++        standardisation statistics and are scaled with the training-pair ``target_scale``.
+ 
+     Returns
+     -------
+@@ -164,10 +160,6 @@ def train_one_fit(dataset: PairDataset, cell: dict, train_pairs, validation_pair
+     ------
+     TrainingError
+         A non-finite loss or validation value.
+-
+-    Examples
+-    --------
+-    >>> fit = train_one_fit(dataset, dict(n_layers=4, width=64), split.inner_train, split.inner_val)  # doctest: +SKIP
+     """
+     seed_everything(seed)
+     rng = np.random.default_rng(seed)
+@@ -176,17 +168,29 @@ def train_one_fit(dataset: PairDataset, cell: dict, train_pairs, validation_pair
+     target_scale = torch.tensor(standardizer.target_scale, dtype=torch.float32, device=DEVICE)
+     train_targets = torch.tensor(dataset.targets_kcal[train_pairs] / standardizer.target_scale, dtype=torch.float32,
+                                  device=DEVICE)
+-    model = build_model(cell, dataset.reactions.token_width, dataset.reactions.n_global, len(K.TARGETS),
+-                        dropout).to(DEVICE)
++    model = model_builder(cell, dataset.reactions.token_width, dataset.reactions.n_global, len(K.TARGETS),
++                          dropout).to(DEVICE)
+     optimizer = torch.optim.AdamW(model.parameters(), lr=K.LEARNING_RATE, weight_decay=K.WEIGHT_DECAY)
+     schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=K.MAX_EPOCHS)
+     rows_a_all, rows_b_all = dataset.rows_a[train_pairs], dataset.rows_b[train_pairs]
++    if extra_pairs is not None:                                                  # T-1 / T-2 (AP only)
++        extra_rows_a, extra_rows_b, extra_targets_kcal = extra_pairs
++        extra_rows_a, extra_rows_b = np.asarray(extra_rows_a, dtype=int), np.asarray(extra_rows_b, dtype=int)
++        if len(extra_rows_a) == 0:
++            raise TrainingError("extra_pairs given but empty")
++        extra_targets = torch.tensor(np.asarray(extra_targets_kcal, dtype=float) / standardizer.target_scale,
++                                     dtype=torch.float32, device=DEVICE)
+     history, best = [], dict(value=np.inf, epoch=0, state=None, per_target=None)
+     start = time.time()
+     for epoch in range(1, n_epochs + 1):
+         model.train()
+         losses = []
+-        for rows_a, rows_b, targets in iterate_training_batches(rng, rows_a_all, rows_b_all, train_targets, batch_size):
++        if extra_pairs is None:
++            batches = iterate_training_batches(rng, rows_a_all, rows_b_all, train_targets, batch_size)
++        else:
++            batches = iterate_training_batches_extra(rng, rows_a_all, rows_b_all, train_targets, extra_rows_a,
++                                                     extra_rows_b, extra_targets, batch_size)
++        for rows_a, rows_b, targets in batches:
+             batch, index_a, index_b = make_reaction_batch(tensors, rows_a, rows_b)
+             loss, l1, penalty = identity_penalty_loss(model(batch, index_a, index_b), targets, target_scale)
+             optimizer.zero_grad(set_to_none=True)
+@@ -218,83 +222,46 @@ def train_one_fit(dataset: PairDataset, cell: dict, train_pairs, validation_pair
+             raise TrainingError(f"no finite best epoch (cell {cell})")
+         model.load_state_dict(best["state"])
+     return FitResult(model, standardizer, tensors, history, best["epoch"] if validation_pairs is not None else n_epochs,
+-                     best["value"], best["per_target"], time.time() - start)
+-
++                     best["value"], best["per_target"], time.time() - start, count_parameters(model),
++                     0 if extra_pairs is None else int(len(extra_rows_a)))
+ 
+-def predictions_kcal(fit: FitResult, dataset: PairDataset, pair_rows) -> np.ndarray:
+-    """ΔΔ predictions in kcal/mol of one fit: standardised output x training target scale. Returns [n_pairs, 4]."""
+-    pair_rows = np.asarray(pair_rows, dtype=int)
+-    return predict_standardized(fit.model, fit.tensors, dataset.rows_a[pair_rows], dataset.rows_b[pair_rows]) \
+-        * fit.target_scale
+ 
+-
+-# =========================================================================== checks run after every fit
+-def check_antisymmetry(fit: FitResult, dataset: PairDataset, pair_rows, seed: int,
+-                       n_pairs: int = K.ANTISYMMETRY_CHECK_PAIRS) -> dict:
+-    """Recompute f(a,b), f(b,a), f(a,a) in float64 on random pairs (= fu2 train.gate_m1).
+-
+-    Returns
+-    -------
+-    dict(n, anti_max, self_max, ok)
+-        anti_max = max |f(a,b) + f(b,a)|, self_max = max |f(a,a)| in kcal/mol; ok when both <= 1e-4.
+-
+-    Notes
+-    -----
+-    The head is antisymmetric by construction, so the check guards against wiring mistakes, not against learning.
+-    """
+-    rng = np.random.default_rng(seed)
+-    pair_rows = np.asarray(pair_rows)
+-    chosen = rng.choice(pair_rows, size=min(n_pairs, len(pair_rows)), replace=False)
+-    model64 = copy.deepcopy(fit.model).double().eval()
+-    tensors64 = fit.standardizer.tensors(dataset.reactions, dtype=torch.float64, device=DEVICE)
+-    rows_a, rows_b = dataset.rows_a[chosen], dataset.rows_b[chosen]
+-    f_ab, f_ba, f_aa = (predict_standardized(model64, tensors64, x, y, batch_size=K.ANTISYMMETRY_BATCH_PAIRS)
+-                        * fit.target_scale for x, y in ((rows_a, rows_b), (rows_b, rows_a), (rows_a, rows_a)))
+-    anti, self_value = float(np.abs(f_ab + f_ba).max()), float(np.abs(f_aa).max())
+-    return dict(n=len(chosen), anti_max=anti, self_max=self_value,
+-                ok=bool(anti <= K.ANTISYMMETRY_TOLERANCE_KCAL and self_value <= K.ANTISYMMETRY_TOLERANCE_KCAL))
+-
+-
+-def check_no_leak(fit: FitResult, dataset: PairDataset, fit_pairs, other_pair_sets, test_pairs) -> dict:
+-    """Leak check (= deploy train_tf.leak_check): the statistics came from exactly the fit's training pairs and their
+-    reactions; no validation / test pair and no test reaction is among them.
++def check_extra_pairs(dataset: PairDataset, extra_pairs, fit_pairs, test_pairs) -> dict:
++    """AP: every extra pair joins two training reactions of this fit and no test reaction; a != b.
+ 
+     Raises
+     ------
+     TrainingError
+-        On any leak.
++        On a violation.
+     """
+-    standardizer = fit.standardizer
+-    used = set(np.asarray(standardizer.pair_rows).tolist())
+-    if used != set(np.asarray(fit_pairs).tolist()):
+-        raise TrainingError("leak check: scaling pairs differ from the fit's training pairs")
+-    for other in other_pair_sets:
+-        if used & set(np.asarray(other).tolist()):
+-            raise TrainingError("leak check: a validation / test pair is among the fit's scaling pairs")
+-    test_pairs = np.asarray(test_pairs, dtype=int)
+-    test_reactions = set(dataset.rows_a[test_pairs].tolist()) | set(dataset.rows_b[test_pairs].tolist()) \
+-        if len(test_pairs) else set()
+-    if test_reactions & set(np.asarray(standardizer.reaction_rows).tolist()):
+-        raise TrainingError("leak check: a test reaction is among the fit's scaling reactions")
+-    expected = set(dataset.rows_a[np.asarray(fit_pairs)].tolist()) | set(dataset.rows_b[np.asarray(fit_pairs)].tolist())
+-    if set(np.asarray(standardizer.reaction_rows).tolist()) != expected:
+-        raise TrainingError("leak check: scaling reactions differ from the reactions of the training pairs")
+-    return dict(n_fit_pairs=len(used), n_scale_rxns=int(len(standardizer.reaction_rows)), n_test_rxn_overlap=0, ok=True)
++    rows_a, rows_b, _ = extra_pairs
++    rows_a, rows_b = np.asarray(rows_a, dtype=int), np.asarray(rows_b, dtype=int)
++    fit_reactions = set(dataset.reactions_of(fit_pairs).tolist())
++    test_reactions = set(dataset.reactions_of(test_pairs).tolist()) if len(np.asarray(test_pairs)) else set()
++    used = set(rows_a.tolist()) | set(rows_b.tolist())
++    if used & test_reactions:
++        raise TrainingError("extra pairs: a test reaction is among the extra pairs")
++    if not used <= fit_reactions:
++        raise TrainingError("extra pairs: a reaction outside the fit's training reactions")
++    if (rows_a == rows_b).any():
++        raise TrainingError("extra pairs: a == b")
++    return dict(n_extra=int(len(rows_a)), n_extra_reactions=len(used), test_overlap=0, ok=True)
+ 
+ 
+ # =========================================================================== saving
+-def save_model_file(path: Path, fit: FitResult, cell: dict, dataset: PairDataset, extra: dict) -> None:
+-    """Write one trained network atomically (torch.save) with everything needed to use it later.
++def save_model_file(path: Path, fit: FitResult, cell: dict, dataset: PairDataset, extra: dict, model_kind: str = "GNN") -> None:
++    """Write one trained network atomically (torch.save) with everything needed to use it later
++    (= gnn3.training.save_model_file; T-6: model "GNN" or "EQ").
+ 
+-    File keys: state (weights, new names), cell, std (mu, sd, gmu, gsd, sy), layout (token layout), d_in, d_glob,
+-    TARGETS, M (10 -> 4 matrix rows), model "GNN", variant "A+G", code_version, plus ``extra``.
++    File keys: state (weights), cell, std (mu, sd, gmu, gsd, sy), layout (token layout), d_in, d_glob, TARGETS,
++    M (10 -> 4 matrix rows), model, variant "A+G", code_version, plus ``extra``.
+     """
+-    from .channels import channel_matrix
++    from gnn3.channels import channel_matrix
+     path.parent.mkdir(parents=True, exist_ok=True)
+     payload = dict(state=fit.model.state_dict(), cell=cell, std=fit.standardizer.as_saved(),
+                    layout=dataset.reactions.layout.as_saved(), d_in=int(dataset.reactions.token_width),
+                    d_glob=int(dataset.reactions.n_global), TARGETS=list(K.TARGETS), M=channel_matrix().tolist(),
+-                   model="GNN", variant=K.VARIANT, code_version=CODE_VERSION, **extra)
++                   model=model_kind, variant=K.VARIANT, code_version=CODE_VERSION, **extra)
+     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+     os.close(handle)
+     try:
+@@ -312,11 +279,20 @@ def write_json(path: Path, record: dict) -> None:
+     os.replace(temporary, path)
+ 
+ 
++def write_npy(path: Path, values: np.ndarray) -> None:
++    path.parent.mkdir(parents=True, exist_ok=True)
++    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp.npy")
++    np.save(temporary, np.ascontiguousarray(values))
++    os.replace(temporary, path)
++
++
+ def _json_default(value):
+     if isinstance(value, np.integer):
+         return int(value)
+     if isinstance(value, np.floating):
+         return float(value)
++    if isinstance(value, np.bool_):
++        return bool(value)
+     if isinstance(value, np.ndarray):
+         return value.tolist()
+     if isinstance(value, Path):
+@@ -328,182 +304,217 @@ def environment() -> dict:
+     """Software and GPU versions (recorded in every result)."""
+     return dict(torch=torch.__version__, cuda=torch.version.cuda, cudnn=torch.backends.cudnn.version(),
+                 gpu=torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu", numpy=np.__version__,
+-                pandas=pd.__version__)
+-
+-
+-# =========================================================================== one cross-validation unit
++                pandas=pd.__version__, deterministic_algorithms=bool(torch.are_deterministic_algorithms_enabled()),
++                deterministic_warn_only=bool(torch.is_deterministic_algorithms_warn_only_enabled()),
++                cublas_workspace_config=os.environ.get("CUBLAS_WORKSPACE_CONFIG"))
++
++
++# =========================================================================== splits (T-3)
++def split_from_record(dataset: PairDataset, record: dict, name: str = "split") -> FoldSplit:
++    """A FoldSplit from any record with the lists train / test / inner_train / inner_val of pair ids
++    (= PairDataset.fold_split with the record given instead of read from the T1 files; same checks)."""
++    lists, dropped = {}, {}
++    for list_name in K.FOLD_LISTS:
++        rows = np.array([dataset.row_of_pair[q] for q in record[list_name]], dtype=int)
++        keep = dataset.usable_pair[rows]
++        lists[list_name] = rows[keep]
++        dropped[list_name] = dict(no_tokens=int((~dataset.has_tokens[rows]).sum()), not_usable=int((~keep).sum()))
++    as_set = {n: set(lists[n].tolist()) for n in K.FOLD_LISTS}
++    if as_set["test"] & as_set["train"]:
++        raise TrainingError(f"{name}: test pair in train")
++    if as_set["inner_train"] | as_set["inner_val"] != as_set["train"] or as_set["inner_train"] & as_set["inner_val"]:
++        raise TrainingError(f"{name}: inner lists do not partition the training list")
++    if set(dataset.reactions_of(lists["test"]).tolist()) & set(dataset.reactions_of(lists["train"]).tolist()):
++        raise TrainingError(f"{name}: a test reaction is also a training reaction")
++    ids = {n: dataset.pair_ids(lists[n]) for n in K.FOLD_LISTS}
++    return FoldSplit(**lists, dropped=dropped,
++                     pairs_sha256=list_sha256(ids["train"] + ["|"] + ids["test"] + ["|"] + ids["inner_train"] + ["|"]
++                                              + ids["inner_val"]),
++                     validation_sha256=list_sha256(ids["inner_val"]), test_sha256=list_sha256(ids["test"]))
++
++
++# =========================================================================== one unit (T-3 / T-4)
+ @dataclass
+ class UnitSettings:
+-    """Everything that determines a cross-validation unit's result (stored with it; a mismatch refuses the cache)."""
++    """Everything that determines a unit's result (stored with it; a mismatch refuses the cache)."""
+ 
+     fold: int
++    arm: str = "CTRL"
++    name: str = ""
++    model_kind: str = "GNN"                              # "GNN" or "EQ" (T-5)
++    extra_sha256: str | None = None                      # AP: sha256 of the fold's extra-pair table (T-5)
++    lc_split_sha256: str | None = None                   # LC: sha256 of the split file (T-5)
+     grid: list = field(default_factory=lambda: list(K.GRID))
+     seeds: list = field(default_factory=lambda: list(K.FINAL_SEEDS))
+     n_epochs: int = K.MAX_EPOCHS
+ 
+     def as_dict(self, dataset: PairDataset, split) -> dict:
+-        return dict(code=CODE_VERSION, fold=self.fold, grid=self.grid, seeds=self.seeds, n_epochs=self.n_epochs,
+-                    split_pairs_sha256=split.pairs_sha256, inputs_sha256=dataset.sha256,
++        return dict(code=CODE_VERSION, code_sha256=code_sha256(self.model_kind), arm=self.arm, name=self.name,
++                    model=self.model_kind, fold=self.fold, grid=self.grid, seeds=self.seeds, n_epochs=self.n_epochs,
++                    split_pairs_sha256=split.pairs_sha256, inputs_sha256=dataset.sha256, extra_sha256=self.extra_sha256,
++                    lc_split_sha256=self.lc_split_sha256,
+                     rules=dict(lam=K.IDENTITY_PENALTY_WEIGHT, lr=K.LEARNING_RATE, wd=K.WEIGHT_DECAY, dropout=K.DROPOUT,
+                                batch=K.BATCH_SIZE_PAIRS, max_epochs=K.MAX_EPOCHS, patience=K.PATIENCE_EPOCHS,
+                                tune_seed=K.BASE_SEED))
+ 
+ 
+-def run_cross_validation_unit(dataset: PairDataset, fold: int, out_dir: Path, settings: UnitSettings | None = None,
+-                              log_every: int | None = 50) -> dict:
+-    """Tune the grid on fold ``fold``'s inner split, train the final 5 seeds, predict its test pairs
+-    (= ch3m train_m.run_unit for the GNN in 3-channel mode).
++def _cached_fit(path: Path, fingerprint: dict, stage: str, index: int, chosen: dict | None = None):
++    """The fit record at ``path`` when it exists with the same unit fingerprint / stage / index (T-4); a final fit must
++    also have been trained with the currently chosen cell and epoch count."""
++    if not path.is_file():
++        return None
++    old = json.loads(path.read_text())
++    if old.get("settings") != fingerprint or old.get("stage") != stage or old.get("index") != index:
++        raise TrainingError(f"{path} was made with other settings / inputs (delete the unit folder to retrain)")
++    if chosen is not None and (old["result"].get("cell") != chosen["cell"] or old["result"].get("epochs") != chosen["best_epoch"]):
++        raise TrainingError(f"{path} was trained with another cell / epoch count than the one now chosen: "
++                            f"{old['result'].get('cell')} x {old['result'].get('epochs')} vs {chosen}")
++    return old
++
+ 
+-    Writes ``gnn3_fold<k>.json`` (choices, validation curves, checks), ``gnn3_fold<k>.parquet`` (test predictions,
+-    columns ``PREDICTION_COLUMNS``) and ``gnn3_fold<k>__seed<j>.pt`` (the 5 final networks) into ``out_dir``.
+-    An existing json with the same settings is returned unchanged (resume after a time limit).
++def run_unit(dataset: PairDataset, split: FoldSplit, name: str, out_dir: Path, arm: str, model_label: str,
++             settings: UnitSettings, model_builder=build_model, extra_builder=None, fit_checks=None,
++             log_every: int | None = 50) -> dict:
++    """Tune the grid on ``split``'s inner lists, train the final 5 seeds, predict the test pairs
++    (= gnn3.training.run_cross_validation_unit generalised, T-3; fit-level cache, T-4).
++
++    Parameters
++    ----------
++    dataset, split : the data and the FoldSplit (train, test, inner_train, inner_val)
++    name : unit name (files <out_dir>/<name>.json, .parquet, <name>__seed<j>.pt, <out_dir>/<name>/tune_<i>.json,
++           final_<j>.json, final_<j>.npy)
++    arm, model_label : the ``arm`` and ``model`` columns of the prediction parquet
++    model_builder : as train_one_fit
++    extra_builder : callable(pair_rows) -> (rows_a, rows_b, targets_kcal) or None   (AP: extra pairs of one fit)
++    fit_checks : callable(fit, stage, seed) -> dict, optional   (EQ-1; a dict with ok False raises TrainingError after
++                 the fit record was written with the failed check)
+ 
+     Returns
+     -------
+     dict
+         The unit record (also the json content): chosen cell / best epoch, tuning results, per-seed fits.
+-
+-    Examples
+-    --------
+-    >>> record = run_cross_validation_unit(PairDataset(), fold=0, out_dir=Path("units"))  # doctest: +SKIP
+     """
+-    settings = settings or UnitSettings(fold=fold)
+     out_dir = Path(out_dir)
+-    out_dir.mkdir(parents=True, exist_ok=True)
+-    name = f"gnn3_fold{fold}"
+-    split = dataset.fold_split(fold)
++    unit_dir = out_dir / name
++    unit_dir.mkdir(parents=True, exist_ok=True)
+     fingerprint = json.loads(json.dumps(settings.as_dict(dataset, split), default=_json_default))
+     record_path = out_dir / f"{name}.json"
+     if record_path.is_file():
+         old = json.loads(record_path.read_text())
+         if old.get("settings") != fingerprint:
+-            raise TrainingError(f"{record_path} was made with other settings / inputs")
++            raise TrainingError(f"{record_path} was made with other settings / inputs (delete the unit files to retrain)")
+         print(f"  {name}: cached", flush=True)
+         return old
+     unit_start = time.time()
+     train, test, inner_train, inner_val = split.train, split.test, split.inner_train, split.inner_val
+-    tuning = []
++    tuning, cached_fits = [], 0
+     for cell_index, cell in enumerate(settings.grid):
++        fit_path = unit_dir / f"tune_{cell_index}.json"
++        old = _cached_fit(fit_path, fingerprint, "tune", cell_index)
++        if old is not None:
++            if not old["result"].get("ok", True):
++                raise TrainingError(f"{fit_path} records a failed check: {old['result'].get('fit_checks')}")
++            tuning.append(old["result"])
++            cached_fits += 1
++            print(f"  {name} cell {cell}: cached fit", flush=True)
++            continue
++        extra = extra_builder(inner_train) if extra_builder is not None else None
+         fit = train_one_fit(dataset, cell, inner_train, inner_val, seed=K.BASE_SEED, n_epochs=settings.n_epochs,
+-                            log_every=log_every)
++                            log_every=log_every, model_builder=model_builder, extra_pairs=extra)
+         leak = check_no_leak(fit, dataset, inner_train, (inner_val, test), test)
++        extra_check = check_extra_pairs(dataset, extra, inner_train, test) if extra is not None else None
+         antisymmetry = check_antisymmetry(fit, dataset, test, seed=K.BASE_SEED + cell_index)
+         validation_kcal = np.abs(predictions_kcal(fit, dataset, inner_val) - dataset.targets_kcal[inner_val]).mean(0)
+-        tuning.append(dict(cell=cell, grid_index=cell_index, best_epoch=fit.best_epoch, val=fit.best_validation,
+-                           val_per_target=fit.best_validation_per_target,
+-                           val_kcal_mae=dict(zip(K.TARGETS, validation_kcal.tolist())), epochs_run=len(fit.history),
+-                           seconds=fit.seconds, gate_M1=antisymmetry, sy=fit.target_scale.tolist(), leak=leak,
+-                           history=[dict(epoch=h["epoch"], loss=h["loss"], val=h.get("val")) for h in fit.history]))
++        result = dict(cell=cell, grid_index=cell_index, best_epoch=fit.best_epoch, val=fit.best_validation,
++                      val_per_target=fit.best_validation_per_target,
++                      val_kcal_mae=dict(zip(K.TARGETS, validation_kcal.tolist())), epochs_run=len(fit.history),
++                      seconds=fit.seconds, seconds_per_epoch=fit.seconds_per_epoch, n_parameters=fit.n_parameters,
++                      n_extra_pairs=fit.n_extra_pairs, extra_check=extra_check, gate_M1=antisymmetry,
++                      sy=fit.target_scale.tolist(), leak=leak,
++                      history=[dict(epoch=h["epoch"], loss=h["loss"], val=h.get("val")) for h in fit.history])
++        if fit_checks is not None:
++            result["fit_checks"] = fit_checks(fit, "tune", K.BASE_SEED)
++        result["ok"] = bool(antisymmetry["ok"] and (fit_checks is None or result["fit_checks"].get("ok", False)))
+         print(f"  {name} cell {cell}: val {fit.best_validation:.4f} at epoch {fit.best_epoch} ({fit.seconds:.0f} s) "
+-              f"gate {antisymmetry}", flush=True)
++              f"gate {antisymmetry} params {fit.n_parameters}", flush=True)
++        write_json(fit_path, dict(settings=fingerprint, stage="tune", index=cell_index, result=result,
++                                  environment=environment(), written=time.strftime("%Y-%m-%d %H:%M:%S")))
+         if not antisymmetry["ok"]:
+             raise TrainingError(f"antisymmetry check failed ({name}, cell {cell}): {antisymmetry}")
++        if not result["ok"]:
++            raise TrainingError(f"fit check failed ({name}, cell {cell}): {result['fit_checks']}")
++        tuning.append(result)
+         del fit
+     best = min(range(len(tuning)), key=lambda i: (tuning[i]["val"], i))        # ties: earlier grid cell
+     cell, best_epoch = tuning[best]["cell"], tuning[best]["best_epoch"]
++    chosen = dict(cell=cell, best_epoch=best_epoch)
+     seed_predictions, finals = [], []
+-    for seed in settings.seeds:
+-        fit = train_one_fit(dataset, cell, train, None, seed=seed, n_epochs=best_epoch, log_every=log_every)
++    for seed_index, seed in enumerate(settings.seeds):
++        fit_path = unit_dir / f"final_{seed_index}.json"
++        npy_path = unit_dir / f"final_{seed_index}.npy"
++        pt_path = out_dir / f"{name}__seed{seed - K.BASE_SEED}.pt"
++        old = _cached_fit(fit_path, fingerprint, "final", seed_index, chosen)
++        if old is not None and npy_path.is_file() and pt_path.is_file():
++            if not old["result"].get("ok", True):
++                raise TrainingError(f"{fit_path} records a failed check: {old['result'].get('fit_checks')}")
++            finals.append(old["result"])
++            seed_predictions.append(np.load(npy_path))
++            cached_fits += 1
++            print(f"  {name} seed {seed}: cached fit", flush=True)
++            continue
++        extra = extra_builder(train) if extra_builder is not None else None
++        fit = train_one_fit(dataset, cell, train, None, seed=seed, n_epochs=best_epoch, log_every=log_every,
++                            model_builder=model_builder, extra_pairs=extra)
+         leak = check_no_leak(fit, dataset, train, (test,), test)
++        extra_check = check_extra_pairs(dataset, extra, train, test) if extra is not None else None
+         antisymmetry = check_antisymmetry(fit, dataset, test, seed=seed)
++        prediction = predictions_kcal(fit, dataset, test)
++        result = dict(seed=seed, cell=cell, epochs=best_epoch, seconds=fit.seconds, seconds_per_epoch=fit.seconds_per_epoch,
++                      n_parameters=fit.n_parameters, n_extra_pairs=fit.n_extra_pairs, extra_check=extra_check,
++                      gate_M1=antisymmetry, sy=fit.target_scale.tolist(), leak=leak, std_sha256=fit.standardizer.sha256(),
++                      finite=bool(np.isfinite(prediction).all()), history_tail=fit.history[-3:])
++        if fit_checks is not None:
++            result["fit_checks"] = fit_checks(fit, "final", seed)
++        result["ok"] = bool(antisymmetry["ok"] and result["finite"]
++                            and (fit_checks is None or result["fit_checks"].get("ok", False)))
++        write_json(fit_path, dict(settings=fingerprint, stage="final", index=seed_index, result=result,
++                                  environment=environment(), written=time.strftime("%Y-%m-%d %H:%M:%S")))
+         if not antisymmetry["ok"]:
+             raise TrainingError(f"antisymmetry check failed ({name}, seed {seed}): {antisymmetry}")
+-        seed_predictions.append(predictions_kcal(fit, dataset, test))
+-        finals.append(dict(seed=seed, epochs=best_epoch, seconds=fit.seconds, gate_M1=antisymmetry,
+-                           sy=fit.target_scale.tolist(), leak=leak, std_sha256=fit.standardizer.sha256(),
+-                           history_tail=fit.history[-3:]))
+-        save_model_file(out_dir / f"{name}__seed{seed - K.BASE_SEED}.pt", fit, cell, dataset,
+-                        dict(fold=fold, seed=seed, best_epoch=best_epoch))
++        if not result["finite"]:
++            raise TrainingError(f"non-finite test prediction ({name}, seed {seed})")
++        if not result["ok"]:
++            raise TrainingError(f"fit check failed ({name}, seed {seed}): {result['fit_checks']}")
++        save_model_file(pt_path, fit, cell, dataset, dict(fold=settings.fold, seed=seed, best_epoch=best_epoch,
++                                                          arm=arm, unit=name), settings.model_kind)
++        write_npy(npy_path, prediction)
++        seed_predictions.append(prediction)
++        finals.append(result)
+         del fit
+     stacked = np.stack(seed_predictions)                                   # [seeds, n_test, 4] kcal/mol
+     pair_ids = dataset.pairs.index.to_numpy()[test].astype(str)
+     frames = [pd.DataFrame(dict(pair_id=pair_ids, ref_kind=dataset.pairs.ref_kind.to_numpy()[test],
+-                                pos=dataset.pairs.pos.to_numpy()[test], fold=int(fold), rung="lf3", arm="S", model="GNN",
+-                                target=target, y=dataset.targets_kcal[test, j], yhat=stacked[:, :, j].mean(0), base=0.0,
+-                                beta=0.0, yhat_seed_sd=stacked[:, :, j].std(0)))
++                                pos=dataset.pairs.pos.to_numpy()[test], fold=int(settings.fold), rung="lf3", arm=arm,
++                                model=model_label, target=target, y=dataset.targets_kcal[test, j],
++                                yhat=stacked[:, :, j].mean(0), base=0.0, beta=0.0, yhat_seed_sd=stacked[:, :, j].std(0)))
+               for j, target in enumerate(K.TARGETS)]
+     predictions = pd.concat(frames, ignore_index=True)[PREDICTION_COLUMNS]
+     parquet_path = out_dir / f"{name}.parquet"
+     temporary = parquet_path.with_name(f".{parquet_path.name}.{os.getpid()}.tmp")
+     predictions.to_parquet(temporary, index=False)
+     os.replace(temporary, parquet_path)
+-    from .data import file_sha256
+-    record = dict(name=name, settings=fingerprint, tune=tuning,
++    all_fits = tuning + finals
++    record = dict(name=name, arm=arm, model=model_label, settings=fingerprint, tune=tuning,
+                   chosen=dict(cell=cell, best_epoch=best_epoch, index=best, grid_index=tuning[best]["grid_index"]),
+                   final=finals, val_kcal_mae=tuning[best]["val_kcal_mae"], n_train=int(len(train)), n_test=int(len(test)),
+-                  n_inner_train=int(len(inner_train)), n_inner_val=int(len(inner_val)), dropped=split.dropped,
++                  n_inner_train=int(len(inner_train)), n_inner_val=int(len(inner_val)),
++                  n_train_reactions=int(len(dataset.reactions_of(train))), dropped=split.dropped,
++                  n_parameters={json.dumps(t["cell"], sort_keys=True): t["n_parameters"] for t in tuning},
++                  seconds_per_epoch={json.dumps(t["cell"], sort_keys=True): t["seconds_per_epoch"] for t in tuning},
++                  seconds_per_epoch_final=float(np.mean([f["seconds_per_epoch"] for f in finals])),
++                  n_extra_pairs=dict(tune=int(tuning[best]["n_extra_pairs"]), final=int(finals[0]["n_extra_pairs"])),
++                  fit_seconds=float(sum(f["seconds"] for f in all_fits)), cached_fits=cached_fits,
+                   parquet_sha256=file_sha256(parquet_path), environment=environment(),
+                   wall_seconds=time.time() - unit_start, host=socket.gethostname(), slurm_job=os.environ.get("SLURM_JOB_ID"))
+     write_json(record_path, record)
+     return record
+-
+-
+-# =========================================================================== final model (one network per seed)
+-def choose_final_setting(unit_records: list[dict]) -> dict:
+-    """Pick the final cell and epoch count from the 5 cross-validation units (= ch3m train_m.choose_final_grid).
+-
+-    Rule: the cell chosen by most folds (ties: lowest mean tuning validation value of that cell over all units, then grid
+-    order); epochs = median of the 5 best epochs (as int).
+-
+-    Returns
+-    -------
+-    dict(cell, n_epochs, cell_counts, best_epochs, rule)
+-    """
+-    def key(cell):
+-        return json.dumps({k: int(v) for k, v in cell.items()}, sort_keys=True)
+-    counts = Counter(key(r["chosen"]["cell"]) for r in unit_records)
+-    top = max(counts.values())
+-    candidates = [k for k in counts if counts[k] == top]
+-    grid_position = {key(c): i for i, c in enumerate(K.GRID)}
+-
+-    def mean_validation(k):
+-        values = [t["val"] for r in unit_records for t in r["tune"] if key(t["cell"]) == k]
+-        return float(np.mean(values)) if values else np.inf
+-    chosen = min(candidates, key=lambda k: (mean_validation(k), grid_position[k]))
+-    epochs = sorted(int(r["chosen"]["best_epoch"]) for r in unit_records)
+-    return dict(cell=json.loads(chosen), n_epochs=int(np.median(epochs)), cell_counts=dict(counts), best_epochs=epochs,
+-                tie_break=dict(candidates=candidates, mean_tuning_val={k: mean_validation(k) for k in candidates}),
+-                rule="mode of the chosen cells (ties: lowest mean tuning validation, then grid order); "
+-                     "n_epochs = median(best_epoch)")
+-
+-
+-def train_final_model(dataset: PairDataset, setting: dict, out_dir: Path, seeds=None, check_pairs: int = 1000) -> dict:
+-    """Train the deployable GNN3: ``setting`` (from ``choose_final_setting``) on every training pair, 5 seeds
+-    (= ch3m train_m.train_final). Writes ``gnn3_final__seed<j>.pt``, ``final_report.json`` and the predictions of
+-    ``check_pairs`` random training pairs (for checking a predictor later on the same GPU).
+-
+-    Not run for the published results (out of scope of the clean-up); kept so that the procedure is documented in code.
+-    """
+-    seeds = list(K.FINAL_SEEDS) if seeds is None else list(seeds)
+-    out_dir = Path(out_dir)
+-    split = dataset.all_training_pairs()
+-    train = split.train
+-    epochs = int(setting["n_epochs"])
+-    rng = np.random.default_rng(K.BASE_SEED)
+-    check = np.sort(rng.choice(train, size=min(check_pairs, len(train)), replace=False))
+-    finals, check_predictions, first_std = [], [], None
+-    start = time.time()
+-    for seed in seeds:
+-        fit = train_one_fit(dataset, setting["cell"], train, None, seed=seed, n_epochs=epochs, log_every=10)
+-        leak = check_no_leak(fit, dataset, train, (), np.zeros(0, dtype=int))
+-        antisymmetry = check_antisymmetry(fit, dataset, train, seed=seed)
+-        if not antisymmetry["ok"]:
+-            raise TrainingError(f"antisymmetry check failed (final, seed {seed}): {antisymmetry}")
+-        if first_std is None:
+-            first_std = fit.standardizer.sha256()
+-        elif fit.standardizer.sha256() != first_std:
+-            raise TrainingError("final fits: standardisation differs between seeds")
+-        check_predictions.append(predictions_kcal(fit, dataset, check))
+-        finals.append(dict(seed=seed, epochs=epochs, seconds=fit.seconds, gate_M1=antisymmetry, leak=leak,
+-                           std_sha256=fit.standardizer.sha256()))
+-        save_model_file(out_dir / f"gnn3_final__seed{seed - K.BASE_SEED}.pt", fit, setting["cell"], dataset,
+-                        dict(fold="all", seed=seed, n_epochs=epochs))
+-        del fit
+-    stacked = np.stack(check_predictions)
+-    rows = [pd.DataFrame(dict(pair_id=dataset.pair_ids(check), target=t, yhat=stacked[:, :, j].mean(0),
+-                              yhat_sd=stacked[:, :, j].std(0))) for j, t in enumerate(K.TARGETS)]
+-    pd.concat(rows, ignore_index=True).to_parquet(out_dir / "final_check_predictions.parquet", index=False)
+-    report = dict(setting=setting, n_train_pairs=int(len(train)), train_pairs_sha256=list_sha256(dataset.pair_ids(train)),
+-                  finals=finals, environment=environment(), wall_seconds=time.time() - start)
+-    write_json(out_dir / "final_report.json", report)
+-    return report
+diff --git a/analysis/gnn3r2/gr_common.py b/analysis/imp3/im_common.py
+index b57a0d42..2b9e5a23 100644
+--- a/analysis/gnn3r2/gr_common.py
++++ b/analysis/imp3/im_common.py
+@@ -1,91 +1,129 @@
+-"""GNN3R2 (docs/specs/GNN3R2.md; copied from analysis/gnn3r, rules of docs/specs/GNN3R.md): paths, decisions and small
+-I/O helpers shared by the analysis/gnn3r2 scripts.
++"""IMP3 (docs/specs/IMP3.md): paths, constants, seeds and small I/O helpers shared by the analysis/imp3 scripts.
+ 
+-Every step reads its paths from here (spec 2). Standard library only: imported in reactot (A, B), env_espley (S) and
+-env_d1fu2 (D, K, E, W). ``dataset()`` is the one place that builds the GNN3 training data (spec 6).
++Every step reads its paths here. Imported in reactot (S0, G, F, R), env_espley (P) and env_d1fu2 (R0, AP, EQ, LC, C, E):
++standard library only at import time. The sha256 / write_atomic / write_json / read_json / import_gnn3 helpers and
++``dataset()`` are copied from analysis/gnn3r2/gr_common.py (write_atomic also takes a callable(tmp_path), as
++analysis/espb/eb_common.py); ``dataset()`` builds gnn3.data.PairDataset with the same arguments as gr_common.dataset().
+ """
+ from __future__ import annotations
+ 
+ import hashlib
+ import json
+ import os
+-import shutil
+ import sys
+ import tempfile
+ from pathlib import Path
+ 
+-HERE = Path(__file__).resolve().parent                  # analysis/gnn3r2
++HERE = Path(__file__).resolve().parent                   # analysis/imp3
+ REPO = HERE.parents[1]                                   # $WT
+-RES = HERE / "results"
++RES_FIXED = HERE / "results"                             # committed inputs made before training (S0, P, G, R0, EQ self-test)
++RES = Path(os.environ.get("IMP3_RESULTS", RES_FIXED))    # C / E / F / R outputs (IMP3_RESULTS: the fake-unit dry run only)
+ 
+ # ---------------------------------------------------------------- roots (spec header, 2)
+-GR = Path(os.environ.get("GNN3R2_SCRATCH", "/gpfs/tmp_cpu2/yeseo1ee/gnn3r2"))      # GNN3R2 2-3 ($GR2)
+-GR_GNN3R = Path("/gpfs/tmp_cpu2/yeseo1ee/gnn3r")         # the previous GNN3R scratch ($GR; read only until Phase X)
+-REF_GNN3R = HERE / "ref_gnn3r"                           # copies of the GNN3R result files (2-2)
+-ROWATTR_GNN3R = GR / "ref_gnn3r" / "rowattr_r_gnn3r.pkl"
++IM = Path(os.environ.get("IMP3_SCRATCH", "/gpfs/tmp_cpu2/yeseo1ee/imp3"))
+ G2R = Path("/gpfs/tmp_cpu2/yeseo1ee/g2r")
+-LAD = Path("/gpfs/tmp_cpu2/yeseo1ee/d1_ladder")
+-D1PAIR_SCRATCH = Path("/gpfs/tmp_cpu2/yeseo1ee/d1_pair")
+-D1_RUN = Path("/gpfs/tmp_cpu2/yeseo1ee/d1/d1_run")
+-
+-# ---------------------------------------------------------------- inputs (read only, spec 2 table)
++GNN3_PACKAGE = REPO / "gnn3"                             # import root of the gnn3 package (gnn3/gnn3), read only
++
++# ---------------------------------------------------------------- GNN3R2 inputs (read only, spec header)
++GR2_RES = REPO / "analysis" / "gnn3r2" / "results"
++PAIRS = GR2_RES / "F_pairs_r.csv"
++S_FOLDS = GR2_RES / "S_folds_r.csv"
++S_SPLITS = GR2_RES / "S_splits_r.json"
++SPLIT_DIR = GR2_RES / "splits"
++LABEL_REPORT = GR2_RES / "B_label_report.json"
++GNN3_CV = GR2_RES / "cv"                                 # gnn3_fold<k>.parquet / .json (GNN3R2 CV units, committed)
++GNN3_METRICS = GR2_RES / "eval" / "metrics.csv"
+ TOKENS = G2R / "lf" / "fu2_lf" / "tokens"
+-TOKEN_REPORTS = REPO / "analysis" / "g2r" / "results" / "lf" / "fu2_lf"     # T_report.json, T_manifest.csv, Q_report.json
++TOKEN_REPORTS = REPO / "analysis" / "g2r" / "results" / "lf" / "fu2_lf"
+ X182 = G2R / "lf" / "X182_lf.parquet"
+-LABELS_LF = G2R / "lf" / "labels_lf.json"
+-INPUT_META_LF = G2R / "lf" / "input_meta_lf.csv"
+-USABLE = REPO / "analysis" / "g2r" / "results" / "U_usable.csv"
+-TARGETS = REPO / "analysis" / "g2r" / "results" / "X_targets.csv"
+-G2R_MANIFEST = REPO / "analysis" / "g2r" / "results" / "g2r.json"
+-LABELS_CR2 = LAD / "labels_d1_cr2.json"
+-F_PAIRS_CR2 = LAD / "F_pairs_cr2.csv"
+-V_REPORT = REPO / "analysis" / "d1_ladder" / "results" / "V_report.json"
+-ROWATTR_ALL = D1PAIR_SCRATCH / "P" / "rowattr.pkl.all.pkl"
+-ROWATTR_KEPT = D1PAIR_SCRATCH / "P" / "rowattr.pkl"
+-D1_JOBS = D1PAIR_SCRATCH / "d1_jobs"
+-D1PAIR_CODE = REPO / "analysis" / "d1_pair"
+-D1PAIR_RES = D1PAIR_CODE / "results"
+-SIGMA = D1PAIR_CODE / "sigma_hansch1991.csv"
+-PAIRS_D1 = D1PAIR_RES / "pairs_d1.csv"
+-ANCHOR_D1 = D1PAIR_RES / "pairs_d1_anchor.csv"
+-P4_STEREO = D1PAIR_RES / "P4_stereo.csv"
+-P4_DROP = D1PAIR_RES / "P4_drop.csv"
+-S_FOLDS = D1PAIR_RES / "S_folds.csv"
+-REF_REACTIONS = REPO / "docs" / "specs" / "gnn3r_ref" / "ref_reactions_est.csv"
+-REF_PAIRS = REPO / "docs" / "specs" / "gnn3r_ref" / "ref_pairs_est.csv"
+-GNN3_PACKAGE = REPO / "gnn3"                             # import root of the gnn3 package (gnn3/gnn3)
++P_REACTIONS = REPO / "analysis" / "espb" / "results" / "P_reactions.csv"      # per-reaction labels (AP-1 only)
++E_PRIMARY_ESPB = REPO / "analysis" / "espb" / "results" / "E_primary.csv"     # 1-8
+ 
+ # ---------------------------------------------------------------- outputs
+-ROWATTR_R = GR / "A" / "rowattr_r.pkl"
+-P4_CACHE = GR / "B" / "p4_cache.pkl"
+-B_RERUN = GR / "B" / "rerun"
+-CV = GR / "cv"
+-FINAL = GR / "final"
+-PAIRS_R = RES / "F_pairs_r.csv"
+-S_FOLDS_R = RES / "S_folds_r.csv"
+-SPLIT_DIR = RES / "splits"
+-S_SPLITS_R = RES / "S_splits_r.json"
+-LABEL_REPORT = RES / "B_label_report.json"
+-B_OUTPUT_NAMES = ("F_pairs_r.csv", "B_reactions.csv", "B_row_status.csv")      # compared by B-R
+-
+-# ---------------------------------------------------------------- decisions and expected values (spec 0-2, 0-3, 1)
+-N_TARGETS = 9252                                         # D-1
+-N_USABLE = 8617                                          # D-2
+-N_NOT_USABLE = N_TARGETS - N_USABLE                      # 635 (B-7)
+-F = ["dipole", "skeleton", "series", "cfg", "orient", "face", "c3"]      # family key (D-6, = d1_pairs.F)
+-NEED_DIPOLES = ("nitrone", "azomethine ylide", "carbonyl ylide")         # c3 rows (build_rowattr.py `need`)
+-NEED_SKELETONS = ("AppE", "AppZ", "B", "Bp")
+-XB_RANK = {"Me": 0, "CO2Me": 1, "tBu": 2, "CHO": 3, "Ts": 4, "NMe2": 5}   # D-7 anchor b order; anything else 6
+-XB_RANK_OTHER = 6
+-POS_RANK = {"p": 0, "m": 1, "o": 2, "direct": 3}
+-EXPECT_REACTIONS, EXPECT_PAIRS = 8594, 8344              # GNN3R2 0-4 (all 6 new pairs pass P-4)
+-RANGE_REACTIONS, RANGE_PAIRS = (8422, 8766), (8177, 8511)   # B-6 (+-2 %, GNN3R2 2-3)
+-EXPECT_TEST = {-1: 169, 0: 1682, 1: 1705, 2: 1414, 3: 1344, 4: 2030}     # GNN3R2 5 (reported only)
+-# ---------------------------------------------------------------- GNN3R2: the c3 rule D-12 (0-3) and its expected effect
+-CORE_SEEDS = (7, 11, 23, 42, 97)                         # c3_core: 5 embeddings of the CH3 core must agree
+-EXPECT_C3_CHANGED = {"T10104": ("cis", "trans"), "T10116": ("cis", "trans")}   # A-5: (GNN3R c3, new c3)
+-N_FOLD_CORES = 50                                        # S_folds.csv cores (spec 5-1)
+-N_INNER = 4                                              # GroupKFold(4), group = core (D-9)
++P_DIR = IM / "P"
++UNITS = Path(os.environ.get("IMP3_UNITS", IM / "units"))  # IMP3_UNITS: the fake-unit dry run only
++LOGS = IM / "logs"
++LC_SPLIT_DIR = RES_FIXED / "lc_splits"
++P_LC_SPLITS = RES_FIXED / "P_lc_splits.json"
++P_REPORT = RES_FIXED / "P_report.json"
++PREREG_MD = RES_FIXED / "PREREG_IMP3.md"
++PREREG_JSON = RES_FIXED / "prereg_imp3.json"
++R0_CHECK = RES_FIXED / "R0_check.json"
++EQ_SELFTEST = RES_FIXED / "EQ_selftest.json"
++S0_JSON = RES_FIXED / "S0_start.json"
++COPY_JSON = RES_FIXED / "COPY.json"
++COPY_PATCH = RES_FIXED / "COPY_DIFF.patch"
++DECISIONS = RES_FIXED / "DECISIONS.md"
++
++# ---------------------------------------------------------------- data expectations (P gates, spec 4-3)
++N_PAIRS, N_REACTIONS, N_TEST = 8344, 8594, 8175
++TEST_SIZES = {-1: 169, 0: 1682, 1: 1705, 2: 1414, 3: 1344, 4: 2030}
++N_FOLDS = 5
++N_INNER = 4                                              # GroupKFold(4), group = core (= analysis/gnn3r2/splits_r.py)
++CHANNELS = ["strain", "inter", "solv", "barrier"]       # pair targets (= gnn3.constants.TARGETS)
++ARMS = ["AP", "EQ", "LC"]
++EXPECT_GROUPS = 332                                      # P-2: (fam, b_rxn) groups over all pairs
++EXPECT_AP = {0: 144271, 1: 139262, 2: 146548, 3: 147643, 4: 133955}    # P-2: extra pairs per fold (train)
++AP_SAMPLE_SEED, AP_SAMPLE_N, AP_TOL = 20261130, 1000, 1e-9             # P-3
++LC_FRACS = (25, 50, 75)                                  # percent of the training cores
++LC_REPS = (0, 1, 2)
++LC_SEED_BASE = 20261130                                  # rng seed = LC_SEED_BASE + 100 * fold + rep (4-2)
++EXPECT_LC_CORES = {0: 42, 1: 42, 2: 40, 3: 43, 4: 39}    # P-5: |C_k|
++EXPECT_LC_NF = {0: (11, 21, 32), 1: (11, 21, 32), 2: (10, 20, 30), 3: (11, 22, 32), 4: (10, 20, 29)}
++GNN3R2_MAE = dict(strain=0.813491, inter=0.637997, solv=0.508762, barrier=0.746699)   # 1-8 (P_main, 6 decimals)
++R0_EXPECTED = dict(cell=dict(n_layers=6, width=64), best_epoch=18)      # 8-2 R0-1 (cv/gnn3_fold4.json chosen)
++R0_YHAT_TOL, R0_MAE_TOL = 1e-6, 0.005                    # R0-2, R0-3 (kcal/mol)
++EQ1_TOL, EQ2_MIN = 1e-6, 1e-6                            # 7-3 (kcal/mol; reaction-vector change)
++AP_SY_TOL = 1e-12                                        # AP-4
++
++# ---------------------------------------------------------------- evaluation (9)
++BOOT_N, BOOT_SEED = 2000, 20261019
++P_MAIN_N, P_MAIN_CORES = 6978, 44
++COLORS = {"GNN3": "#eb6834", "AP": "#2a78d6", "EQ": "#009E73", "LC": "#6b6b6b"}
++
++
++def lc_model(pp: int, rep: int) -> str:
++    """'LC25_r0' ... 'LC75_r2' (the model names of the learning-curve units)"""
++    return f"LC{pp}_r{rep}"
++
++
++def lc_models() -> list[str]:
++    return [lc_model(pp, r) for pp in LC_FRACS for r in LC_REPS]
++
++
++def unit_name(arm: str, fold: int, model: str | None = None) -> str:
++    """CTRL__f4, AP__f<k>, EQ__f<k>, LC<pp>_r<r>__f<k> (spec 3-2)"""
++    return f"{model if arm == 'LC' else arm}__f{fold}"
++
++
++def unit_names(arm: str) -> list[str]:
++    if arm == "CTRL":
++        return [unit_name("CTRL", 4)]
++    if arm == "LC":
++        return [unit_name("LC", k, m) for m in lc_models() for k in range(N_FOLDS)]
++    return [unit_name(arm, k) for k in range(N_FOLDS)]
++
++
++def models_of(arm: str) -> list[str]:
++    return lc_models() if arm == "LC" else [arm]
++
++
++def ap_pairs_path(fold: int) -> Path:
++    return P_DIR / f"ap_pairs_f{fold}.parquet"
++
++
++def lc_split_path(pp: int, rep: int, fold: int) -> Path:
++    return LC_SPLIT_DIR / f"{lc_model(pp, rep)}__f{fold}.json"
++
++
++def lc_split_paths() -> list[Path]:
++    return [lc_split_path(pp, r, k) for pp in LC_FRACS for r in LC_REPS for k in range(N_FOLDS)]
++
++
++def p_outputs() -> list[Path]:
++    """The Phase P outputs registered in Phase G (5): the content files (P_report.json carries a timestamp and job id, so
++    its sha256 is recorded in prereg_imp3.json but not gated; review LC-2)."""
++    return [ap_pairs_path(k) for k in range(N_FOLDS)] + lc_split_paths() + [P_LC_SPLITS]
+ 
+ 
+ def sha256(path: Path | str, chunk: int = 1 << 20) -> str:
+@@ -96,12 +134,17 @@ def sha256(path: Path | str, chunk: int = 1 << 20) -> str:
+     return digest.hexdigest()
+ 
+ 
+-def write_atomic(path: Path | str, data: bytes | str) -> None:
++def write_atomic(path: Path | str, data) -> None:
++    """str / bytes, or a callable(tmp_path) that writes the file; tmp file then os.replace."""
+     path = Path(path)
+     path.parent.mkdir(parents=True, exist_ok=True)
+     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+-    with os.fdopen(handle, "wb") as out:
+-        out.write(data.encode() if isinstance(data, str) else data)
++    if callable(data):
++        os.close(handle)
++        data(temporary)
++    else:
++        with os.fdopen(handle, "wb") as out:
++            out.write(data.encode() if isinstance(data, str) else data)
+     os.replace(temporary, path)
+ 
+ 
+@@ -113,31 +156,35 @@ def read_json(path: Path | str):
+     return json.loads(Path(path).read_text())
+ 
+ 
+-def copy_atomic(source: Path | str, target: Path | str) -> None:
+-    target = Path(target)
+-    target.parent.mkdir(parents=True, exist_ok=True)
+-    handle, temporary = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
+-    os.close(handle)
+-    shutil.copyfile(source, temporary)
+-    os.replace(temporary, target)
+-
+-
+ def import_gnn3():
+     """Put the gnn3 package (gnn3/gnn3) on sys.path, as gnn3/scripts/*.py do."""
+     if str(GNN3_PACKAGE) not in sys.path:
+         sys.path.insert(0, str(GNN3_PACKAGE))
+ 
+ 
+-def import_d1pair():
+-    """Put analysis/d1_pair on sys.path (d1pair_common adds analysis/espley_xtb_repro for fragmenter)."""
+-    if str(D1PAIR_CODE) not in sys.path:
+-        sys.path.insert(0, str(D1PAIR_CODE))
++def split_unit(k: int) -> dict:
++    """GNN3R2 T1__f<k>.json: train / test / inner_train / inner_val pair ids"""
++    return read_json(SPLIT_DIR / f"T1__f{k}.json")
++
++
++def check_label_report() -> dict:
++    """F_pairs_r.csv must be the file B_label_report.json validated (DEC-15: the report keys its outputs by the absolute
++    path of the gnn3r2 worktree, so PairDataset's own path lookup cannot match in this worktree; the check is done here
++    by file name and the sha256, then PairDataset is built with label_report=None)."""
++    report = read_json(LABEL_REPORT)
++    recorded = {Path(p).name: s for p, s in (report.get("outputs") or {}).items()}
++    actual = sha256(PAIRS)
++    if not report.get("all_pass") or recorded.get(PAIRS.name) != actual:
++        raise RuntimeError(f"{PAIRS}: sha256 {actual} differs from the validated label file in {LABEL_REPORT}")
++    return dict(path=str(PAIRS), sha256=actual, label_report=str(LABEL_REPORT))
+ 
+ 
+ def dataset():
+-    """The GNN3R training data (spec 6): gnn3.data.PairDataset on the g2r inputs and the GNN3R pairs / splits."""
++    """The GNN3R2 training data: gnn3.data.PairDataset on the g2r inputs and the GNN3R2 pairs / splits
++    (= analysis/gnn3r2/gr_common.dataset() with the label-report check moved to check_label_report, spec 2-1)."""
+     import_gnn3()
+     from gnn3.data import PairDataset
++    check_label_report()
+     return PairDataset(token_dir=TOKENS, report_dir=TOKEN_REPORTS, global_table=X182,
+-                       pair_labels=RES / "F_pairs_r.csv", split_dir=RES / "splits", split_report=RES / "S_splits_r.json",
+-                       pair_attributes=RES / "S_folds_r.csv", label_report=RES / "B_label_report.json")
++                       pair_labels=GR2_RES / "F_pairs_r.csv", split_dir=GR2_RES / "splits", split_report=GR2_RES / "S_splits_r.json",
++                       pair_attributes=GR2_RES / "S_folds_r.csv", label_report=None)
+diff --git a/analysis/espb/compare.py b/analysis/imp3/compare.py
+index b3341b33..66fffe17 100644
+--- a/analysis/espb/compare.py
++++ b/analysis/imp3/compare.py
+@@ -1,23 +1,19 @@
+ #!/usr/bin/env python3
+-"""ESPB Phase E (docs/specs/ESPB.md 8): evaluation and comparison with the same scoring code as GNN3R2 (gnn3.metrics).
+-
+-    python analysis/espb/compare.py         env_d1fu2 (gnn3/jobs/run.slurm, submitted from the repository root), CPU
+-
+-E-0: the GNN3R2 CV predictions read with gnn3/scripts/evaluate.py read_predictions and scored with M.channel_truth /
+-M.pair_sets / M.assemble / M.error_table must reproduce analysis/gnn3r2/results/eval/metrics.csv (numeric columns
+-<= 1e-12), else STOP (exit 3). Then one M.assemble over {GNN3, ESPB, EA-Ridge .. EB-NN4} gives
+-  E_primary.csv    P_main, all positions, 4 targets: MAE(GNN3), MAE(ESPB), d = MAE(ESPB) - MAE(GNN3) with the core
+-                   bootstrap 95 % interval and two-sided p (M.bootstrap_mae_difference, 2,000 resamples, seed 20261019),
+-                   Holm over the 4 targets
+-  E_secondary.csv  ESPB vs GNN3 on P_main para, test_all (all, para), P_main positions and series; each candidate vs GNN3
+-                   (P_main all, para); the zero predictor (MAE(0), improvement MAE(0) - MAE); the shrinkage slope (OLS
+-                   slope of yhat on y, P_main barrier, per series). Holm within each group of 4 targets (holm_scope).
+-  E_metrics.csv, E_rank.csv, E_cause.csv, E_breakdown.csv (GNN3, ESPB) = M.error_table / ranking_table /
+-                   cause_table(cause_agreement) / breakdown_table
+-  E_native.csv     E-A per-reaction absolute test MAE (Espley's metric): 5 models x d1, d2, inter, solv, Int (= inter +
+-                   solv predictions), barrier; mean over the 5 folds of the fold MAE and of the fold MAE / (max - min of
+-                   the test y) in %
+-  E_preml.csv      xTB before ML against DFT: per reaction (8,594) and per P_main test pair
++"""IMP3 Phase E (docs/specs/IMP3.md 9-2, 9-3): evaluation with the GNN3R2 scoring code (gnn3.metrics).
++Copied from analysis/espb/compare.py (gnn3_evaluate, holm, check_e0, errors, paired); the tables are IMP3's.
++
++    python analysis/imp3/compare.py         env_d1fu2 (analysis/imp3/jobs/run.slurm, repository root), CPU
++
++E-0: the GNN3R2 CV predictions re-scored with M.channel_truth / M.pair_sets / M.assemble / M.error_table must reproduce
++analysis/gnn3r2/results/eval/metrics.csv (numeric columns <= 1e-12), else STOP (exit 3). Then:
++  E_primary.csv    AP, EQ vs GNN3 on P_main (all positions, 4 targets): MAE, d = MAE(arm) - MAE(GNN3), core bootstrap 95 %
++                   CI and two-sided p (2,000 resamples, seed 20261019), Holm per arm over the 4 targets, the registered
++                   target verdict (개선 / 악화 / 차이 없음) and arm verdict (채택 후보 / 채택 안 함)
++  E_secondary.csv  the same comparison on test_all (all, para), P_main para, P_main positions and series, anchor pairs;
++                   zero predictor (MAE(0), improvement rate); shrinkage slope (OLS slope of yhat on y, P_main, 4 targets)
++  E_lc.csv, E_lc_fit.json   learning curve: P_main MAE at 25 / 50 / 75 / 100 % of the training cores, log-log fit, d75 per
++                   repetition with CI, the registered verdict, the 2 x extrapolation (flagged as not measured)
++  E_metrics.csv, E_rank.csv, E_breakdown.csv, E_cost.csv
+ Writes results/E_report.json. Exit 0 pass, 3 = STOP (E-0).
+ """
+ from __future__ import annotations
+@@ -34,15 +30,18 @@ import pandas as pd
+ 
+ sys.dont_write_bytecode = True
+ sys.path.insert(0, str(Path(__file__).resolve().parent))
+-import eb_common as C  # noqa: E402
++import im_common as C  # noqa: E402
+ 
+-C.path_setup()
++C.import_gnn3()
+ from gnn3 import metrics as M  # noqa: E402
+ 
+ E0_TOL = 1e-12
+ KEYS = ["model", "eval_set", "target", "pos"]
+ POSITIONS = ["p", "m", "o", "direct"]
+ SERIES = ["R1", "R2"]
++IMPROVED, WORSE, SAME = "개선", "악화", "차이 없음"
++CANDIDATE, NOT_ADOPTED = "채택 후보", "채택 안 함"
++DECREASING, FLAT = "아직 내려가는 중", "평평"
+ 
+ 
+ def gnn3_evaluate():
+@@ -110,52 +109,98 @@ def add_holm(rows, scope):
+     return rows
+ 
+ 
+-def native(R):
+-    """E-A per-reaction test MAE (Espley's metric) and MAE as % of the test range, mean over folds"""
+-    rx = pd.read_parquet(C.RES / "C_reactions.parquet")
+-    rows = []
+-    for m in C.MODELS:
+-        d = rx[rx.model == m]
+-        wide = d.pivot_table(index=["rxn_id", "fold"], columns="target", values="yhat").reset_index()
+-        truth = R.loc[wide.rxn_id]
+-        cols = {"d1": ("d1", truth.d1_kcal.to_numpy()), "d2": ("d2", truth.d2_kcal.to_numpy()),
+-                "inter": ("inter", truth.inter.to_numpy()), "solv": ("solv", truth.solv.to_numpy()),
+-                "barrier": ("barrier", truth.barrier.to_numpy())}
+-        for name, (col, y) in list(cols.items()) + [("Int", (None, (truth.inter + truth.solv).to_numpy()))]:
+-            yhat = (wide["inter"] + wide["solv"]).to_numpy(float) if name == "Int" else wide[col].to_numpy(float)
+-            mae_f, pct_f = [], []
+-            for k in range(C.N_FOLDS):
+-                s = (wide.fold == k).to_numpy()
+-                e = np.abs(yhat[s] - y[s])
+-                mae_f.append(float(e.mean()))
+-                pct_f.append(float(100.0 * e.mean() / (y[s].max() - y[s].min())))
+-            rows.append(dict(model=f"EA-{m}", target=name, n=int(len(y)), mae=float(np.mean(mae_f)),
+-                             mae_pct_range=float(np.mean(pct_f)), fold_mae=json.dumps(mae_f), fold_pct=json.dumps(pct_f)))
+-    return pd.DataFrame(rows)
++def target_verdict(d, p_holm):
++    if p_holm < 0.05:
++        return IMPROVED if d < 0 else WORSE
++    return SAME
++
+ 
++def arm_verdict(rows):
++    v = {r["target"]: r["verdict"] for r in rows}
++    return CANDIDATE if v["barrier"] == IMPROVED and all(v[t] != WORSE for t in ("strain", "inter", "solv")) else NOT_ADOPTED
+ 
+-def preml(R, long):
+-    X = pd.read_parquet(C.X46).set_index("rxn_id")
++
++def learning_curve(long, lc_models):
++    """E_lc.csv rows and E_lc_fit.json (9-3)."""
++    splits = C.read_json(C.P_LC_SPLITS)
++    s_splits = C.read_json(C.S_SPLITS)
++    cores100 = float(np.mean(list(splits["train_cores"].values())))
++    pairs100 = float(np.mean([s_splits["units"][f"T1__f{k}.json"]["n_train"] for k in range(C.N_FOLDS)]))
++    size = {}
++    for pp in C.LC_FRACS:
++        for r in C.LC_REPS:
++            files = [splits["files"][f"{C.lc_model(pp, r)}__f{k}.json"] for k in range(C.N_FOLDS)]
++            size[(pp, r)] = (float(np.mean([f["n_cores"] for f in files])), float(np.mean([f["n_train"] for f in files])))
++    rows, fit = [], {}
++    for t in C.CHANNELS:
++        g = errors(long, "GNN3", "P_main", t)
++        mae100 = float(np.abs(g.yhat - g.y).mean())
++        means_x, means_y, fracs = [], [], []
++        d75 = []
++        for pp in C.LC_FRACS:
++            maes = []
++            for r in C.LC_REPS:
++                m = C.lc_model(pp, r)
++                if m not in lc_models:
++                    continue
++                f = errors(long, m, "P_main", t)
++                mae = float(np.abs(f.yhat - f.y).mean())
++                maes.append(mae)
++                row = dict(target=t, frac_pct=pp, rep=r, model=m, n_cores=size[(pp, r)][0], n_pairs=size[(pp, r)][1], mae=mae)
++                if pp == 75:
++                    pr = paired(long, m, "GNN3", "P_main", t)
++                    row.update(d75=pr["d"], ci_lo=pr["ci_lo"], ci_hi=pr["ci_hi"], p=pr["p"],
++                               decreasing_rep=bool(pr["d"] > 0 and pr["ci_lo"] > 0))
++                    d75.append(row)
++                rows.append(row)
++            if maes:
++                x = float(np.mean([size[(pp, r)][0] for r in C.LC_REPS if C.lc_model(pp, r) in lc_models]))
++                rows.append(dict(target=t, frac_pct=pp, rep="mean", model=f"LC{pp}", n_cores=x,
++                                 n_pairs=float(np.mean([size[(pp, r)][1] for r in C.LC_REPS if C.lc_model(pp, r) in lc_models])),
++                                 mae=float(np.mean(maes)), mae_min=float(min(maes)), mae_max=float(max(maes)), n_reps=len(maes)))
++                means_x.append(x)
++                means_y.append(float(np.mean(maes)))
++                fracs.append(pp)
++        rows.append(dict(target=t, frac_pct=100, rep="mean", model="GNN3", n_cores=cores100, n_pairs=pairs100, mae=mae100,
++                         mae_min=mae100, mae_max=mae100, n_reps=1))
++        means_x.append(cores100)
++        means_y.append(mae100)
++        fracs.append(100)
++        lx, ly = np.log(np.asarray(means_x)), np.log(np.asarray(means_y))
++        slope, intercept = np.polyfit(lx, ly, 1)
++        predicted = intercept + slope * lx
++        ss_res, ss_tot = float(((ly - predicted) ** 2).sum()), float(((ly - ly.mean()) ** 2).sum())
++        n_dec = int(sum(r["decreasing_rep"] for r in d75))
++        fit[t] = dict(alpha=float(intercept), beta=float(-slope), r2=float(1 - ss_res / ss_tot) if ss_tot > 0 else np.nan,
++                      points=dict(n_cores=means_x, mae=means_y, frac_pct=fracs),
++                      d75=[{k: r[k] for k in ("rep", "model", "mae", "d75", "ci_lo", "ci_hi", "p", "decreasing_rep")} for r in d75],
++                      n_decreasing_reps=n_dec, verdict=DECREASING if n_dec >= 2 else FLAT,
++                      extrapolation_2x=dict(n_cores=2 * cores100, mae=float(np.exp(intercept + slope * np.log(2 * cores100))),
++                                            note="외삽이며 측정값이 아님 (extrapolation of the log-log fit, not measured)"))
++    return pd.DataFrame(rows), fit
++
++
++def cost_table(units: pd.DataFrame) -> pd.DataFrame:
++    """One row per (arm, model): unit totals once, and the parameter count / tuning seconds per epoch of every grid cell as
++    columns n_parameters_<cell>, sec_per_epoch_<cell> (review F2: no repeated totals)."""
+     rows = []
+-    rx = R.index.to_numpy()
+-    for name, xcol, y in (("d1", "xtb_dist_dipole_kcal", R.d1_kcal), ("d2", "xtb_dist_dipolarophile_kcal", R.d2_kcal),
+-                          ("Int", "xtb_interaction_kcal", R.inter + R.solv), ("barrier", "xtb_e_barrier_kcal", R.barrier)):
+-        x = X.loc[rx, xcol].to_numpy(float)
+-        e = x - y.to_numpy(float)
+-        rows.append(dict(level="reaction", target=name, xtb=xcol, n=int(len(e)), mae=float(np.abs(e).mean()),
+-                         mean_signed=float(e.mean()), r=M.pearson(y.to_numpy(float), x)))
+-    g = long[(long.model == "GNN3") & (long.target == "barrier")]
+-    g = g[M.set_mask(g, "P_main")]
+-    P = pd.read_csv(C.PAIRS, usecols=["pair_id", "a_rxn", "b_rxn"]).set_index("pair_id").loc[g.pair_id]
+-    Rp = R
+-    for name, xcol, ycols in (("strain", "xtb_sum_distortion_kcal", ["strain"]),
+-                              ("Int", "xtb_interaction_kcal", ["inter", "solv"]),
+-                              ("barrier", "xtb_e_barrier_kcal", ["barrier"])):
+-        dx = X.loc[P.a_rxn, xcol].to_numpy(float) - X.loc[P.b_rxn, xcol].to_numpy(float)
+-        dy = (Rp.loc[P.a_rxn, ycols].sum(axis=1).to_numpy(float) - Rp.loc[P.b_rxn, ycols].sum(axis=1).to_numpy(float))
+-        e = dx - dy
+-        rows.append(dict(level="pair_P_main_test", target=name, xtb=f"delta {xcol}", n=int(len(e)),
+-                         mae=float(np.abs(e).mean()), mean_signed=float(e.mean()), r=M.pearson(dy, dx)))
++    for (arm, model), g in units.groupby(["arm", "model"], sort=False):
++        params, secs = {}, {}
++        for pj, sj in zip(g.n_parameters_json, g.seconds_per_epoch_json):
++            for cell, n in json.loads(pj).items():
++                params.setdefault(cell, set()).add(int(n))
++            for cell, s in json.loads(sj).items():
++                secs.setdefault(cell, []).append(float(s))
++        row = dict(arm=arm, model=model, n_units=int(len(g)), wall_hours_total=float(g.wall_seconds.sum() / 3600),
++                   fit_hours_total=float(g.fit_seconds.sum() / 3600), seconds_per_epoch_final_mean=float(g.seconds_per_epoch_final.mean()),
++                   chosen_cells=json.dumps(g.cell.value_counts().to_dict()), best_epochs=json.dumps(g.best_epoch.tolist()),
++                   n_extra_final_mean=float(g.n_extra_final.mean()), gpus=json.dumps(sorted(g.gpu.unique().tolist())))
++        for cell in sorted(params, key=lambda c: (json.loads(c)["n_layers"], json.loads(c)["width"])):
++            c = json.loads(cell)
++            label = f"{c['n_layers']}x{c['width']}"
++            row[f"n_parameters_{label}"] = sorted(params[cell])[0]
++            row[f"sec_per_epoch_{label}"] = float(np.mean(secs[cell]))
++        rows.append(row)
+     return pd.DataFrame(rows)
+ 
+ 
+@@ -169,81 +214,87 @@ def main() -> int:
+         C.write_json(C.RES / "E_report.json", dict(all_pass=False, failed=["E-0"], gates={"E-0": e0}))
+         print(json.dumps(e0, indent=1))
+         return 3
++    crep = C.read_json(C.RES / "C_report.json")
+     cp = pd.read_parquet(C.RES / "C_predictions.parquet")
+-    espb = pd.read_parquet(C.RES / "C_espb.parquet")
+-    sel = pd.read_csv(C.RES / "C_selection.csv")
+-    chosen = sel[sel.chosen].set_index("target").candidate.to_dict()
+     cols = ["pair_id", "fold", "target", "yhat", "yhat_seed_sd"]
+-    models = {"GNN3": gnn3, "ESPB": espb[cols].assign(pair_id=espb.pair_id.astype(str))}
+-    cands = []
+-    for arm in C.ARMS:
+-        for m in C.MODELS:
+-            nm = C.model_name(arm, m)
+-            d = cp[(cp.arm == arm) & (cp.model == m)][cols]
+-            models[nm] = d.assign(pair_id=d.pair_id.astype(str))
+-            cands.append(nm)
++    models = {"GNN3": gnn3}
++    for m in crep["models"]:
++        d = cp[cp.model == m][cols]
++        models[m] = d.assign(pair_id=d.pair_id.astype(str))
+     long = M.assemble(models, truth, attrs, sets)
+     ids = sorted(long.pair_id.unique())
+     names = list(models)
++    arms = [a for a in ("AP", "EQ") if a in names]
++    lc = [m for m in C.lc_models() if m in names]
++    main_models = ["GNN3"] + arms
+     C.write_atomic(C.RES / "E_metrics.csv", M.error_table(long, ids, names).to_csv(index=False))
+-    C.write_atomic(C.RES / "E_rank.csv", M.ranking_table(long, ids, names).to_csv(index=False))
+-    C.write_atomic(C.RES / "E_cause.csv",
+-                   M.cause_table([M.cause_agreement(long, ids, m) for m in names]).to_csv(index=False))
+-    C.write_atomic(C.RES / "E_breakdown.csv", pd.concat([M.breakdown_table(long, ids, m) for m in ("GNN3", "ESPB")],
++    C.write_atomic(C.RES / "E_rank.csv", M.ranking_table(long, ids, main_models).to_csv(index=False))
++    C.write_atomic(C.RES / "E_breakdown.csv", pd.concat([M.breakdown_table(long, ids, m) for m in main_models],
+                                                         ignore_index=True).to_csv(index=False))
+-    # primary (registered): P_main, all positions, ESPB vs GNN3, Holm over the 4 targets
+-    prim = add_holm([dict(target=t, espb_candidate=chosen[t], **paired(long, "ESPB", "GNN3", "P_main", t))
+-                     for t in C.CHANNELS], "primary: 4 targets")
+-    for r in prim:
+-        r["mae_gnn3"], r["mae_espb"] = r.pop("mae_versus"), r.pop("mae_model")
+-        r["reading"] = (("ESPB lower" if r["d"] < 0 else "GNN3 lower") if r["p_holm"] < 0.05     # registered Holm test
+-                        else "no clear difference") + f" (Holm p {r['p_holm']:.3g})"
+-    P_ = pd.DataFrame(prim)[["target", "n", "n_cores", "mae_gnn3", "mae_espb", "espb_candidate", "d", "ci_lo", "ci_hi",
+-                             "p", "p_holm", "holm_scope", "reading"]]
++    # primary (registered): P_main, all positions, arm vs GNN3, Holm per arm over the 4 targets
++    prim = []
++    for arm in arms:
++        rows = add_holm([dict(arm=arm, target=t, **paired(long, arm, "GNN3", "P_main", t)) for t in C.CHANNELS],
++                        f"{arm}: 4 targets")
++        for r in rows:
++            r["mae_gnn3"], r["mae_arm"] = r.pop("mae_versus"), r.pop("mae_model")
++            r["verdict"] = target_verdict(r["d"], r["p_holm"])
++        verdict = arm_verdict(rows)
++        for r in rows:
++            r["arm_verdict"] = verdict
++        prim += rows
++    P_ = pd.DataFrame(prim, columns=["arm", "target", "n", "n_cores", "mae_gnn3", "mae_arm", "d", "ci_lo", "ci_hi", "p", "p_holm",
++                                     "holm_scope", "verdict", "arm_verdict"])
+     C.write_atomic(C.RES / "E_primary.csv", P_.to_csv(index=False))
+     # secondary (descriptive; Holm within each group of 4 targets)
+     sec = []
+-    groups = [("ESPB vs GNN3", "P_main", ("pos", "p"), "para"), ("ESPB vs GNN3", "test_all", None, "all"),
+-              ("ESPB vs GNN3", "test_all", ("pos", "p"), "para")]
+-    groups += [("ESPB vs GNN3", "P_main", ("pos", p), p) for p in POSITIONS]
+-    groups += [("ESPB vs GNN3", "P_main", ("series", s), s) for s in SERIES]
+-    for comp, st, sub, label in groups:
+-        rows = [dict(comparison=comp, eval_set=st, subset=label, target=t, model="ESPB", versus="GNN3",
+-                     **paired(long, "ESPB", "GNN3", st, t, sub)) for t in C.CHANNELS]
+-        sec += add_holm(rows, f"{comp} / {st} / {label}: 4 targets")
+-    for nm in cands:
+-        for sub, label in ((None, "all"), (("pos", "p"), "para")):
+-            rows = [dict(comparison="candidate vs GNN3", eval_set="P_main", subset=label, target=t, model=nm, versus="GNN3",
+-                         **paired(long, nm, "GNN3", "P_main", t, sub)) for t in C.CHANNELS]
+-            sec += add_holm(rows, f"{nm} vs GNN3 / P_main / {label}: 4 targets")
++    groups = [("test_all", None, "all"), ("test_all", ("pos", "p"), "para")]      # P_main para = the "p" position row below
++    groups += [("P_main", ("pos", p), p) for p in POSITIONS] + [("P_main", ("series", s), s) for s in SERIES]
++    groups += [("test_all", ("ref_kind", "anchor"), "anchor")]
++    for arm in arms:
++        for st, sub, label in groups:
++            rows = [dict(comparison=f"{arm} vs GNN3", eval_set=st, subset=label, target=t, model=arm, versus="GNN3",
++                         **paired(long, arm, "GNN3", st, t, sub)) for t in C.CHANNELS]
++            for r in rows:
++                r["verdict"] = None
++            sec += add_holm(rows, f"{arm} vs GNN3 / {st} / {label}: 4 targets")
++            for r in rows:
++                r["verdict"] = target_verdict(r["d"], r["p_holm"])
+     for nm in names:                                                   # zero predictor
+         for sub, label in ((None, "all"), (("pos", "p"), "para")):
+             for t in C.CHANNELS:
+                 f = errors(long, nm, "P_main", t, sub)
+                 mae, mae0 = float(np.abs(f.yhat - f.y).mean()), float(np.abs(f.y).mean())
+-                sec.append(dict(comparison="zero predictor", eval_set="P_main", subset=label, target=t, model=nm,
+-                                versus="zero", n=int(len(f)), mae_model=mae, mae_versus=mae0, d=mae - mae0,
+-                                improvement=mae0 - mae, holm_scope="none"))
+-    for nm in names:                                                   # shrinkage slope
+-        for label, sub in (("all", None), ("R1", ("series", "R1")), ("R2", ("series", "R2"))):
+-            f = errors(long, nm, "P_main", "barrier", sub)
++                sec.append(dict(comparison="zero predictor", eval_set="P_main", subset=label, target=t, model=nm, versus="zero",
++                                n=int(len(f)), mae_model=mae, mae_versus=mae0, d=mae - mae0, improvement=mae0 - mae,
++                                improvement_rate=1.0 - mae / mae0, holm_scope="none"))
++    for nm in main_models:                                             # shrinkage slope, 4 targets
++        for t in C.CHANNELS:
++            f = errors(long, nm, "P_main", t)
+             slope, intercept = np.polyfit(f.y.to_numpy(float), f.yhat.to_numpy(float), 1)
+-            sec.append(dict(comparison="shrinkage slope", eval_set="P_main", subset=label, target="barrier", model=nm,
+-                            versus="", n=int(len(f)), slope=float(slope), intercept=float(intercept), holm_scope="none"))
++            sec.append(dict(comparison="shrinkage slope", eval_set="P_main", subset="all", target=t, model=nm, versus="",
++                            n=int(len(f)), slope=float(slope), intercept=float(intercept), holm_scope="none"))
+     C.write_atomic(C.RES / "E_secondary.csv", pd.DataFrame(sec).to_csv(index=False))
+-    R = pd.read_csv(C.P_REACTIONS).set_index("rxn_id")
+-    C.write_atomic(C.RES / "E_native.csv", native(R).to_csv(index=False))
+-    C.write_atomic(C.RES / "E_preml.csv", preml(R, long).to_csv(index=False))
+-    outs = ("E_primary.csv", "E_secondary.csv", "E_metrics.csv", "E_rank.csv", "E_cause.csv", "E_breakdown.csv",
+-            "E_native.csv", "E_preml.csv")
+-    rep = dict(spec="docs/specs/ESPB.md 8", written=time.strftime("%Y-%m-%d %H:%M:%S"),
+-               slurm_job=os.environ.get("SLURM_JOB_ID"), wall_s=round(time.time() - t0, 1), models=names,
+-               n_pairs=len(ids), chosen=chosen, gates={"E-0": e0}, primary=P_.to_dict("records"),
++    lc_rows, lc_fit = (learning_curve(long, lc) if lc else (pd.DataFrame(), {}))
++    C.write_atomic(C.RES / "E_lc.csv", lc_rows.to_csv(index=False))
++    C.write_json(C.RES / "E_lc_fit.json", dict(spec="docs/specs/IMP3.md 9-3", models=lc, rule="log MAE = alpha - beta log(cores); "
++                                               "verdict = still decreasing when >= 2 of 3 reps have d75 > 0 with CI excluding 0",
++                                               boot=dict(n=C.BOOT_N, seed=C.BOOT_SEED), targets=lc_fit))
++    units = pd.read_csv(C.RES / "C_units.csv")
++    C.write_atomic(C.RES / "E_cost.csv", cost_table(units).to_csv(index=False))
++    outs = ("E_primary.csv", "E_secondary.csv", "E_lc.csv", "E_lc_fit.json", "E_metrics.csv", "E_rank.csv", "E_breakdown.csv",
++            "E_cost.csv")
++    rep = dict(spec="docs/specs/IMP3.md 9", written=time.strftime("%Y-%m-%d %H:%M:%S"), slurm_job=os.environ.get("SLURM_JOB_ID"),
++               wall_s=round(time.time() - t0, 1), models=names, arms=arms, lc_models=lc, n_pairs=len(ids), gates={"E-0": e0},
++               primary=P_.to_dict("records"), arm_verdicts={a: arm_verdict([r for r in prim if r["arm"] == a]) for a in arms},
++               lc_verdicts={t: v["verdict"] for t, v in lc_fit.items()},
+                inputs={str(p): C.sha256(p) for p in (C.PAIRS, C.S_FOLDS, C.GNN3_METRICS, C.RES / "C_predictions.parquet",
+-                                                    C.RES / "C_espb.parquet", C.RES / "C_selection.csv")},
++                                                    C.RES / "C_units.csv")},
+                outputs={str(C.RES / n): C.sha256(C.RES / n) for n in outs}, all_pass=True, failed=[])
+     C.write_json(C.RES / "E_report.json", rep)
+-    print(json.dumps(dict(E0=e0["ok"], n_pairs=len(ids), chosen=chosen, primary=rep["primary"]), indent=1, default=str))
++    print(json.dumps(dict(E0=e0["ok"], n_pairs=len(ids), arms=arms, arm_verdicts=rep["arm_verdicts"], lc=rep["lc_verdicts"],
++                          primary=[{k: r[k] for k in ("arm", "target", "mae_gnn3", "mae_arm", "d", "p_holm", "verdict")} for r in prim]),
++                     indent=1, default=str))
+     return 0
+ 
+ 
+diff --git a/analysis/espb/figures.py b/analysis/imp3/figures.py
+index e342d074..1077ac57 100644
+--- a/analysis/espb/figures.py
++++ b/analysis/imp3/figures.py
+@@ -1,19 +1,19 @@
+ #!/usr/bin/env python3
+-"""ESPB Phase F (docs/specs/ESPB.md 9): four figures -> results/figures/ (PDF + PNG 300 dpi + the plotted values as CSV).
+-
+-    python figures.py           PYENV=reactot (jobs/py.slurm, submitted from analysis/espb), after compare.py
+-
+-fig1_primary      MAE of GNN3 and ESPB per target with the core-bootstrap 95 % interval; panels P_main all / P_main para;
+-                  value labels, d and Holm p per target, the chosen candidate under each ESPB bar
+-fig2_parity       P_main barrier ΔΔ, DFT vs predicted; panels GNN3 / ESPB on shared axes, y = x, ±1 kcal/mol band
+-fig3_candidates   per target: the 10 candidates' P_main MAE (E-A circle, E-B square), GNN3 line, MAE(0) dashed line,
+-                  inner-score rank next to each point
+-fig4_positions    P_main MAE per position (p, m, o, direct), 4 targets x (GNN3, ESPB)
+-Style: Arial (else DejaVu Sans) 7 pt, 89 / 183 mm widths, GNN3 #eb6834, Espley side #2a78d6, text black / grey, one y
+-axis, legends for >= 2 series, 2 px gaps between bars.
++"""IMP3 Phase F (docs/specs/IMP3.md 10-1): three figures -> results/figures/ (PDF + PNG 300 dpi + the plotted values as CSV).
++Copied from analysis/espb/figures.py (style, save, long_frame, subset, mae_ci); the figures are IMP3's.
++
++    python figures.py           PYENV=reactot (jobs/py.slurm, submitted from analysis/imp3), after compare.py
++
++fig1_arms             P_main MAE of GNN3, AP, EQ per target with the core-bootstrap 95 % interval and value labels
++fig2_learning_curve   4 small multiples: P_main MAE (log) against the training cores (log); repetition points, mean line,
++                      the log-log fit, the 100 % point (GNN3R2), the zero-predictor MAE as a dotted line
++fig3_parity           P_main barrier ΔΔ, DFT vs predicted; panels GNN3 / AP / EQ on shared axes, y = x, ±1 kcal/mol band
++Style: Arial (else DejaVu Sans) 7 pt, 89 / 183 mm widths, GNN3 #eb6834, AP #2a78d6, EQ #009E73, LC #6b6b6b, text black /
++grey, one y axis, a legend for >= 2 series. Arms that were stopped are left out.
+ """
+ from __future__ import annotations
+ 
++import importlib.util
+ import json
+ import sys
+ from pathlib import Path
+@@ -23,21 +23,22 @@ import pandas as pd
+ 
+ sys.dont_write_bytecode = True
+ sys.path.insert(0, str(Path(__file__).resolve().parent))
+-import eb_common as C  # noqa: E402
++import im_common as C  # noqa: E402
+ 
+-C.path_setup()
++C.import_gnn3()
+ import matplotlib  # noqa: E402
+ 
+ matplotlib.use("Agg")
+ import matplotlib.pyplot as plt  # noqa: E402
+-from matplotlib import font_manager, patheffects  # noqa: E402
++from matplotlib import font_manager  # noqa: E402
++from matplotlib.lines import Line2D  # noqa: E402
+ 
+ from gnn3 import metrics as M  # noqa: E402
+ 
+ OUT = C.RES / "figures"
+-GNN3_COL, ESP_COL, GREY, INK = "#eb6834", "#2a78d6", "#6b6b6b", "#1a1a1a"
++GREY, INK = "#6b6b6b", "#1a1a1a"
+ MM = 1 / 25.4
+-LABEL = {"strain": "strain", "inter": "inter", "solv": "solv", "barrier": "barrier"}
++LABEL = {"GNN3": "GNN3", "AP": "AP (all pairs)", "EQ": "EQ (directional layers)"}
+ 
+ 
+ def style():
+@@ -62,20 +63,17 @@ def save(fig, name, table):
+ 
+ 
+ def long_frame():
+-    import importlib.util
+     spec = importlib.util.spec_from_file_location("gnn3_evaluate", C.GNN3_PACKAGE / "scripts" / "evaluate.py")
+     E = importlib.util.module_from_spec(spec)
+     spec.loader.exec_module(E)
+     truth, attrs = M.channel_truth(C.PAIRS)
+     sets = M.pair_sets(C.S_FOLDS)
+     cols = ["pair_id", "fold", "target", "yhat", "yhat_seed_sd"]
+-    espb = pd.read_parquet(C.RES / "C_espb.parquet")
+     cp = pd.read_parquet(C.RES / "C_predictions.parquet")
+-    models = {"GNN3": E.read_predictions(C.GNN3_CV, False), "ESPB": espb[cols].assign(pair_id=espb.pair_id.astype(str))}
+-    for arm in C.ARMS:
+-        for m in C.MODELS:
+-            d = cp[(cp.arm == arm) & (cp.model == m)][cols]
+-            models[C.model_name(arm, m)] = d.assign(pair_id=d.pair_id.astype(str))
++    models = {"GNN3": E.read_predictions(C.GNN3_CV, False)}
++    for m in C.read_json(C.RES / "C_report.json")["models"]:
++        d = cp[cp.model == m][cols]
++        models[m] = d.assign(pair_id=d.pair_id.astype(str))
+     return M.assemble(models, truth, attrs, sets)
+ 
+ 
+@@ -93,56 +91,99 @@ def mae_ci(f):
+     return mae, lo, hi
+ 
+ 
+-def bars(ax, x, values, err, color, width, offset):
+-    """bars with a 2 px surface gap (white edge) and the error bar of the CI"""
+-    b = ax.bar(x + offset, values, width=width, color=color, edgecolor="white", linewidth=2 * 72 / 300 * 1.0)
+-    ax.errorbar(x + offset, values, yerr=err, fmt="none", ecolor=INK, elinewidth=0.6, capsize=1.5)
+-    return b
+-
+-
+-def fig1(long, prim, sec, chosen):
++def fig1(long, arms, prim):
+     rows = []
+-    fig, axes = plt.subplots(1, 2, figsize=(183 * MM, 62 * MM), sharey=False)
+-    for ax, (panel, pos) in zip(axes, (("P_main all", None), ("P_main para", "p"))):
+-        x = np.arange(len(C.CHANNELS))
+-        for name, col, off in (("GNN3", GNN3_COL, -0.19), ("ESPB", ESP_COL, 0.19)):
+-            vals, los, his = [], [], []
+-            for t in C.CHANNELS:
+-                mae, lo, hi = mae_ci(subset(long, name, t, pos))
+-                vals.append(mae); los.append(lo); his.append(hi)
+-                rows.append(dict(panel=panel, model=name, target=t, mae=mae, ci_lo=lo, ci_hi=hi,
+-                                 candidate=chosen[t] if name == "ESPB" else ""))
+-            err = np.vstack([np.array(vals) - np.array(los), np.array(his) - np.array(vals)])
+-            bars(ax, x, vals, err, col, 0.36, off)
+-            for xi, v, h in zip(x + off, vals, his):
+-                ax.text(xi, h + 0.02, f"{v:.2f}", ha="center", va="bottom", fontsize=6, color=INK)
+-        top = max(r["ci_hi"] for r in rows if r["panel"] == panel)
+-        for i, t in enumerate(C.CHANNELS):
+-            if pos is None:
+-                r = prim.set_index("target").loc[t]
+-            else:
+-                r = sec[(sec.comparison == "ESPB vs GNN3") & (sec.eval_set == "P_main") & (sec.subset == "para")
+-                        & (sec.target == t)].iloc[0]
+-            ax.text(i, top * 1.18, f"d {r['d']:+.2f}\nHolm p {r['p_holm']:.2g}", ha="center", va="bottom", fontsize=6,
+-                    color=GREY)
+-            ax.text(i + 0.19, -0.06 * top, chosen[t], ha="center", va="top", fontsize=5.5, color=ESP_COL, rotation=0)
+-        ax.set_xticks(x)
+-        ax.set_xticklabels([LABEL[t] for t in C.CHANNELS])
+-        ax.tick_params(axis="x", pad=9)
+-        ax.set_ylim(0, top * 1.45)
+-        ax.set_ylabel("MAE of ΔΔ (kcal/mol)")
+-        ax.set_title(panel, loc="left", color=INK)
+-    handles = [plt.Rectangle((0, 0), 1, 1, color=GNN3_COL), plt.Rectangle((0, 0), 1, 1, color=ESP_COL)]
+-    # figure-level legend below the panels: inside an axis it covers the d / Holm p notes
+-    fig.legend(handles, ["GNN3", "ESPB (Espley-type)"], frameon=False, loc="lower center", ncol=2,
+-               bbox_to_anchor=(0.5, -0.02))
++    models = ["GNN3"] + arms
++    fig, ax = plt.subplots(figsize=(183 * MM, 62 * MM))
++    x = np.arange(len(C.CHANNELS))
++    width = 0.8 / len(models)
++    for i, name in enumerate(models):
++        off = (i - (len(models) - 1) / 2) * width
++        vals, los, his = [], [], []
++        for t in C.CHANNELS:
++            mae, lo, hi = mae_ci(subset(long, name, t))
++            vals.append(mae); los.append(lo); his.append(hi)
++            rows.append(dict(model=name, target=t, mae=mae, ci_lo=lo, ci_hi=hi))
++        err = np.vstack([np.array(vals) - np.array(los), np.array(his) - np.array(vals)])
++        ax.bar(x + off, vals, width=width * 0.92, color=C.COLORS[name], edgecolor="white", linewidth=2 * 72 / 300, label=LABEL[name])
++        ax.errorbar(x + off, vals, yerr=err, fmt="none", ecolor=INK, elinewidth=0.6, capsize=1.5)
++        for xi, v, h in zip(x + off, vals, his):
++            ax.text(xi, h + 0.015, f"{v:.2f}", ha="center", va="bottom", fontsize=6, color=INK)
++    top = max(r["ci_hi"] for r in rows)
++    for i, t in enumerate(C.CHANNELS):
++        notes = []
++        for arm in arms:
++            r = prim[(prim.arm == arm) & (prim.target == t)]
++            if len(r):
++                r = r.iloc[0]
++                notes.append(f"{arm}: d {r['d']:+.2f}, Holm p {r['p_holm']:.2g}")
++        if notes:
++            ax.text(i, top * 1.14, "\n".join(notes), ha="center", va="bottom", fontsize=5.5, color=GREY)
++    ax.set_xticks(x)
++    ax.set_xticklabels(C.CHANNELS)
++    ax.set_ylim(0, top * 1.45)
++    ax.set_ylabel("P_main MAE of ΔΔ (kcal/mol)")
++    ax.set_title("P_main, all positions (n = 6,978 reference pairs, 44 cores; bars: core-bootstrap 95 % CI)", loc="left", color=INK)
++    fig.legend(frameon=False, loc="lower center", ncol=len(models), bbox_to_anchor=(0.5, -0.02))
+     fig.tight_layout(rect=(0, 0.07, 1, 1))
+-    save(fig, "fig1_primary", pd.DataFrame(rows))
++    save(fig, "fig1_arms", pd.DataFrame(rows))
+ 
+ 
+-def fig2(long):
++def fig2(lc_rows, lc_fit, zero_mae):
++    rows = []
++    fig, axes = plt.subplots(1, 4, figsize=(183 * MM, 58 * MM))
++    for ax, t in zip(axes, C.CHANNELS):
++        d = lc_rows[lc_rows.target == t]
++        reps = d[d.rep != "mean"]
++        means = d[(d.rep == "mean") & (d.frac_pct < 100)].sort_values("frac_pct")
++        hundred = d[d.frac_pct == 100].iloc[0]
++        ax.scatter(reps.n_cores, reps.mae, s=9, color=C.COLORS["LC"], alpha=0.6, linewidths=0, zorder=3, label="repetition")
++        ax.plot(list(means.n_cores) + [hundred.n_cores], list(means.mae) + [hundred.mae], color=C.COLORS["LC"], linewidth=0.9,
++                marker="o", markersize=3, zorder=4, label="mean of repetitions")
++        ax.scatter([hundred.n_cores], [hundred.mae], s=22, color=C.COLORS["GNN3"], zorder=5, label="100 % = GNN3R2")
++        f = lc_fit["targets"][t]
++        x0 = min(means.n_cores.min(), hundred.n_cores) * 0.9
++        xs = np.linspace(x0, hundred.n_cores, 40)                            # the fitted range
++        ax.plot(xs, np.exp(f["alpha"] - f["beta"] * np.log(xs)), color=GREY, linewidth=0.8, linestyle=(0, (4, 2)), zorder=2,
++                label="log–log fit")
++        xe = np.linspace(hundred.n_cores, 2 * hundred.n_cores, 20)           # beyond the data: extrapolation, not measured
++        ax.plot(xe, np.exp(f["alpha"] - f["beta"] * np.log(xe)), color="#b0b0b0", linewidth=0.8, linestyle=(0, (1, 2)), zorder=2)
++        ax.scatter([2 * hundred.n_cores], [f["extrapolation_2x"]["mae"]], s=22, facecolors="white", edgecolors="#b0b0b0",
++                   linewidths=0.8, zorder=5)
++        ax.axhline(zero_mae[t], color=GREY, linewidth=0.7, linestyle=(0, (1, 2)), zorder=1, label="predict 0")
++        ax.set_xscale("log"); ax.set_yscale("log")
++        lo_y = min(reps.mae.min(), hundred.mae, f["extrapolation_2x"]["mae"]) * 0.85
++        hi_y = max(reps.mae.max(), zero_mae[t]) * 1.15
++        yticks = [v for v in (0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0, 1.2, 1.5, 2.0, 3.0) if lo_y <= v <= hi_y]
++        ax.set_ylim(lo_y, hi_y)
++        ax.set_yticks(yticks); ax.set_yticklabels([f"{v:g}" for v in yticks]); ax.yaxis.set_minor_formatter(plt.NullFormatter())
++        ticks = sorted(set(list(means.n_cores) + [hundred.n_cores, 2 * hundred.n_cores]))
++        ax.set_xticks(ticks); ax.set_xticklabels([f"{v:.0f}" for v in ticks]); ax.xaxis.set_minor_formatter(plt.NullFormatter())
++        ax.tick_params(axis="both", which="minor", length=0)
++        ax.set_xlim(ticks[0] * 0.85, hundred.n_cores * 2.4)
++        ax.set_title(f"{t}   β = {f['beta']:.2f}, R² = {f['r2']:.2f}", loc="left")
++        ax.set_xlabel("training cores (mean over folds)")
++        for r in d.itertuples():
++            rows.append(dict(target=t, frac_pct=r.frac_pct, rep=r.rep, model=r.model, n_cores=r.n_cores, mae=r.mae))
++        rows.append(dict(target=t, frac_pct="fit", rep="", model="alpha,beta,r2", n_cores=np.nan, mae=np.nan,
++                         alpha=f["alpha"], beta=f["beta"], r2=f["r2"], zero_mae=zero_mae[t]))
++    axes[0].set_ylabel("P_main MAE of ΔΔ (kcal/mol, log scale)")
++    handles = [Line2D([], [], marker="o", color=C.COLORS["LC"], linestyle="", markersize=3, label="repetition"),
++               Line2D([], [], marker="o", color=C.COLORS["LC"], markersize=3, label="mean of repetitions"),
++               Line2D([], [], marker="o", color=C.COLORS["GNN3"], linestyle="", markersize=5, label="100 % = GNN3R2"),
++               Line2D([], [], color=GREY, linestyle=(0, (4, 2)), label="log–log fit"),
++               Line2D([], [], color="#b0b0b0", linestyle=(0, (1, 2)), marker="o", markerfacecolor="white", markersize=4,
++                      label="extrapolation (not measured)"),
++               Line2D([], [], color=GREY, linestyle=(0, (1, 2)), label="predict 0")]
++    fig.legend(handles=handles, loc="lower center", ncol=6, frameon=False, bbox_to_anchor=(0.5, -0.03))
++    fig.tight_layout(rect=(0, 0.08, 1, 1))
++    save(fig, "fig2_learning_curve", pd.DataFrame(rows))
++
++
++def fig3(long, arms):
+     rows, frames = [], {}
+-    for name in ("GNN3", "ESPB"):
++    models = ["GNN3"] + arms
++    for name in models:
+         f = subset(long, name, "barrier")
+         frames[name] = f
+         rows += [dict(model=name, pair_id=p, y=a, yhat=b) for p, a, b in zip(f.pair_id, f.y, f.yhat)]
+@@ -150,94 +191,37 @@ def fig2(long):
+     hi = max(max(f.y.max(), f.yhat.max()) for f in frames.values())
+     pad = 0.04 * (hi - lo)
+     lo, hi = lo - pad, hi + pad
+-    fig, axes = plt.subplots(1, 2, figsize=(183 * MM, 88 * MM), sharex=True, sharey=True)
+-    for ax, (name, col) in zip(axes, (("GNN3", GNN3_COL), ("ESPB", ESP_COL))):
++    fig, axes = plt.subplots(1, len(models), figsize=(183 * MM, 183 / len(models) * MM + 8 * MM), sharex=True, sharey=True)
++    axes = np.atleast_1d(axes)
++    for ax, name in zip(axes, models):
+         f = frames[name]
+         ax.fill_between([lo, hi], [lo - 1, hi - 1], [lo + 1, hi + 1], color="#d9d9d9", linewidth=0, zorder=0)
+         ax.plot([lo, hi], [lo, hi], color=GREY, linewidth=0.8, zorder=1)
+-        ax.scatter(f.y, f.yhat, s=4, color=col, alpha=0.5, linewidths=0, zorder=2)
++        ax.scatter(f.y, f.yhat, s=3, color=C.COLORS[name], alpha=0.45, linewidths=0, zorder=2)
+         mae, r = float(np.abs(f.yhat - f.y).mean()), M.pearson(f.y, f.yhat)
+-        ax.text(0.04, 0.96, f"{name}\nMAE {mae:.2f} kcal/mol\nr {r:.3f}\nn {len(f):,}", transform=ax.transAxes,
+-                ha="left", va="top", fontsize=7, color=INK)
++        ax.text(0.04, 0.96, f"{LABEL[name]}\nMAE {mae:.2f} kcal/mol\nr {r:.3f}\nn {len(f):,}", transform=ax.transAxes,
++                ha="left", va="top", fontsize=6.5, color=INK)
+         ax.set_xlim(lo, hi); ax.set_ylim(lo, hi); ax.set_aspect("equal")
+         ax.set_xlabel("DFT ΔΔ barrier (kcal/mol)")
+     axes[0].set_ylabel("predicted ΔΔ barrier (kcal/mol)")
+     fig.tight_layout()
+-    save(fig, "fig2_parity", pd.DataFrame(rows))
+-
+-
+-def fig3(long, sel):
+-    rows = []
+-    fig, axes = plt.subplots(1, 4, figsize=(183 * MM, 60 * MM))
+-    for ax, t in zip(axes, C.CHANNELS):
+-        g = float(np.abs(subset(long, "GNN3", t).yhat - subset(long, "GNN3", t).y).mean())
+-        zero = float(np.abs(subset(long, "GNN3", t).y).mean())
+-        s = sel[sel.target == t].set_index("candidate")
+-        for i, (arm, mk) in enumerate((("EA", "o"), ("EB", "s"))):
+-            for j, m in enumerate(C.MODELS):
+-                nm = C.model_name(arm, m)
+-                f = subset(long, nm, t)
+-                mae = float(np.abs(f.yhat - f.y).mean())
+-                xi = j + (i - 0.5) * 0.3
+-                ax.scatter([xi], [mae], marker=mk, s=16, color=ESP_COL, edgecolors="white", linewidths=0.5, zorder=3)
+-                ax.text(xi, mae, f" {int(s.loc[nm, 'rank'])}", fontsize=5.5, color=GREY, va="center", ha="left",
+-                        zorder=4, path_effects=[patheffects.withStroke(linewidth=1.5, foreground="white")])
+-                rows.append(dict(target=t, candidate=nm, arm=arm, model=m, mae_P_main=mae, inner_score=float(s.loc[nm, "score"]),
+-                                 inner_rank=int(s.loc[nm, "rank"]), mae_gnn3=g, mae_zero=zero))
+-        ax.axhline(g, color=GNN3_COL, linewidth=1.0, label="GNN3")
+-        ax.axhline(zero, color=GREY, linewidth=0.8, linestyle=(0, (3, 2)), label="predict 0")
+-        ax.set_xticks(range(len(C.MODELS)))
+-        ax.set_xticklabels(C.MODELS, rotation=45, ha="right")
+-        ax.set_title(LABEL[t], loc="left")
+-        ax.set_ylim(0, max(zero, max(r["mae_P_main"] for r in rows if r["target"] == t)) * 1.15)
+-    axes[0].set_ylabel("P_main MAE of ΔΔ (kcal/mol)")
+-    from matplotlib.lines import Line2D
+-    handles = [Line2D([], [], marker="o", color=ESP_COL, linestyle="", label="E-A (predict a, b, subtract)"),
+-               Line2D([], [], marker="s", color=ESP_COL, linestyle="", label="E-B (pair model)"),
+-               Line2D([], [], color=GNN3_COL, label="GNN3"),
+-               Line2D([], [], color=GREY, linestyle=(0, (3, 2)), label="predict 0")]
+-    fig.legend(handles=handles, loc="lower center", ncol=4, frameon=False, bbox_to_anchor=(0.5, -0.04))
+-    fig.tight_layout(rect=(0, 0.06, 1, 1))
+-    save(fig, "fig3_candidates", pd.DataFrame(rows))
+-
+-
+-def fig4(long):
+-    rows = []
+-    pos = ["p", "m", "o", "direct"]
+-    fig, axes = plt.subplots(1, 4, figsize=(183 * MM, 56 * MM))
+-    for ax, t in zip(axes, C.CHANNELS):
+-        x = np.arange(len(pos))
+-        for name, col, off in (("GNN3", GNN3_COL, -0.19), ("ESPB", ESP_COL, 0.19)):
+-            vals = []
+-            for p in pos:
+-                f = subset(long, name, t, p)
+-                v = float(np.abs(f.yhat - f.y).mean())
+-                vals.append(v)
+-                rows.append(dict(target=t, pos=p, model=name, n=int(len(f)), mae=v))
+-            ax.bar(x + off, vals, width=0.36, color=col, edgecolor="white", linewidth=2 * 72 / 300, label=name)
+-        ax.set_xticks(x)
+-        ax.set_xticklabels(pos)
+-        ax.set_title(LABEL[t], loc="left")
+-    axes[0].set_ylabel("P_main MAE of ΔΔ (kcal/mol)")
+-    # figure-level legend below the panels: inside the last axis it covers the "direct" bars
+-    handles, labels = axes[-1].get_legend_handles_labels()
+-    fig.legend(handles, labels, frameon=False, loc="lower center", ncol=2, bbox_to_anchor=(0.5, -0.02))
+-    fig.tight_layout(rect=(0, 0.07, 1, 1))
+-    save(fig, "fig4_positions", pd.DataFrame(rows))
++    save(fig, "fig3_parity", pd.DataFrame(rows))
+ 
+ 
+ def main() -> int:
+     family = style()
+     long = long_frame()
++    erep = C.read_json(C.RES / "E_report.json")
++    arms = erep["arms"]
+     prim = pd.read_csv(C.RES / "E_primary.csv")
+     sec = pd.read_csv(C.RES / "E_secondary.csv")
+-    sel = pd.read_csv(C.RES / "C_selection.csv")
+-    chosen = sel[sel.chosen].set_index("target").candidate.to_dict()
+-    fig1(long, prim, sec, chosen)
+-    fig2(long)
+-    fig3(long, sel)
+-    fig4(long)
+-    rep = dict(font=family, figures=sorted(p.name for p in OUT.glob("fig*")),
++    zero = sec[(sec.comparison == "zero predictor") & (sec.model == "GNN3") & (sec.subset == "all")].set_index("target").mae_versus
++    made = []
++    fig1(long, arms, prim); made.append("fig1_arms")
++    if erep["lc_models"]:
++        fig2(pd.read_csv(C.RES / "E_lc.csv"), C.read_json(C.RES / "E_lc_fit.json"), zero.to_dict()); made.append("fig2_learning_curve")
++    fig3(long, arms); made.append("fig3_parity")
++    rep = dict(font=family, arms=arms, lc=bool(erep["lc_models"]), made=made, figures=sorted(p.name for p in OUT.glob("fig*")),
+                sha256={p.name: C.sha256(p) for p in sorted(OUT.glob("fig*"))})
+     C.write_json(OUT / "F_report.json", rep)
+     print(json.dumps(rep, indent=1))
+diff --git a/gnn3/jobs/run.slurm b/analysis/imp3/jobs/run.slurm
+index ec2839c4..be57e3c1 100644
+--- a/gnn3/jobs/run.slurm
++++ b/analysis/imp3/jobs/run.slurm
+@@ -3,7 +3,7 @@
+ #SBATCH --time=48:00:00
+ #SBATCH --cpus-per-task=4
+ #SBATCH --mem=32G
+-#SBATCH --output=/gpfs/tmp_cpu2/yeseo1ee/gnn3/logs/%x_%j.out
++#SBATCH --output=/gpfs/tmp_cpu2/yeseo1ee/imp3/logs/%x_%j.out
+ # gnn3/jobs/run.slurm — run one or more python commands of the gnn3 package in env_d1fu2 (torch 2.2.1+cu118).
+ #
+ # GPU (training, equivalence checks E-2 / E-3), RTX 3090 only:
+@@ -21,6 +21,7 @@ conda activate reactot
+ [ -f "$ENV/.d1fu2_env_ok" ] || { echo "STOP: env_d1fu2 not built ($ENV/.d1fu2_env_ok missing)"; exit 2; }
+ export PY=$ENV/bin/python PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONWARNINGS=ignore
+ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
++export GNN3_SCRATCH=${GNN3_SCRATCH:-/gpfs/tmp_cpu2/yeseo1ee/imp3}
+ # the original pipeline reads these (fu2 / d1pair / deploy paths); the new package reads the same files
+ export D1PAIR_SCRATCH=/gpfs/tmp_cpu2/yeseo1ee/d1_pair D1LADDER_SCRATCH=/gpfs/tmp_cpu2/yeseo1ee/d1_ladder
+ export DEP_SCRATCH=/gpfs/tmp_cpu2/yeseo1ee/ch3/lf DEP_RESULTS=$(git rev-parse --show-toplevel)/analysis/ch3/results/lf_inputs
+diff --git a/analysis/espb/jobs/py.slurm b/analysis/imp3/jobs/py.slurm
+old mode 100755
+new mode 100644
+index 284a20ec..818b00cf
+--- a/analysis/espb/jobs/py.slurm
++++ b/analysis/imp3/jobs/py.slurm
+@@ -3,7 +3,7 @@
+ #SBATCH --time=48:00:00
+ #SBATCH --cpus-per-task=4
+ #SBATCH --mem=16G
+-#SBATCH --output=/gpfs/tmp_cpu2/yeseo1ee/espb/logs/%x_%j.out
++#SBATCH --output=/gpfs/tmp_cpu2/yeseo1ee/imp3/logs/%x_%j.out
+ # py.slurm — run one D1PAIR python command on a compute node:  sbatch [--export=ALL,PYENV=...] jobs/py.slurm <script.py> <args...>
+ # Several commands: separate them with ' ::: ' (each runs only if the previous one exited 0).
+ # Array use: an argument "@I" is replaced by $SLURM_ARRAY_TASK_ID.
+diff --git a/analysis/espb/jobs/env.sh b/analysis/imp3/jobs/env.sh
+index e8c353fb..e38ed4c4 100644
+--- a/analysis/espb/jobs/env.sh
++++ b/analysis/imp3/jobs/env.sh
+@@ -5,7 +5,7 @@
+ #   espley   env_espley (TF 2.16.1 / keras 3.3.3 / keras_tuner 1.4.7 / sklearn 1.3.1 / xgboost 3.2.0; F0, M, E: as r6_train)
+ source /home1/yeseo1ee/miniconda3/etc/profile.d/conda.sh
+ conda activate reactot
+-export ESPB_SCRATCH=${ESPB_SCRATCH:-/gpfs/tmp_cpu2/yeseo1ee/espb}           # ESPB copy: scratch variable (spec 2-2)
++export IMP3_SCRATCH=${IMP3_SCRATCH:-/gpfs/tmp_cpu2/yeseo1ee/imp3}           # IMP3 copy: scratch variable (spec 2-1)
+ export CODE=${D1PAIR_CODE:-$SLURM_SUBMIT_DIR}
+ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONWARNINGS=ignore
+ case "${PYENV:-reactot}" in
