@@ -1,6 +1,6 @@
 # IMP3 실행 보고 — GNN3 성능을 올릴 수 있는 세 가지 방법을 각각 시험
 
-- 지시서 `docs/specs/IMP3.md` · 브랜치 `imp3` · 결과 commit `3303653f`
+- 지시서 `docs/specs/IMP3.md` · 브랜치 `imp3` · 결과 commit `1d85b3cb` · push한 HEAD `1d85b3cb`
 - scratch `/gpfs/tmp_cpu2/yeseo1ee/imp3` (unit, 추가 짝 표), 결과 `analysis/imp3/results/`, manifest `results/imp3.json`, 사전 등록 `results/PREREG_IMP3.md`
 - 기준: GNN3R2 CV 예측(반응 8,594, 짝 8,344, test 짝 8,175), 같은 core 5-fold 분할, 같은 채점 코드(`gnn3.metrics`). 한 번에 하나씩만 바꾼 arm 세 개: AP(학습 짝), EQ(원자 층), LC(학습 core 수).
 
@@ -195,12 +195,12 @@
 | DEC-16 | 사전 등록 전 코드 검토(검토자 6 + 반박자 2/건)에서 확인된 결함 | 고쳤다: (R-1) Phase P의 arm gate(P-3/4 → AP, P-5~7 → LC) 실패가 전체를 막았다 → `prep.py`는 P-1만 차단 gate로 두고 `arms_stopped`를 적으며 exit 0, `prereg.py write`는 P-1만 요구, `train_unit.py`는 중단된 arm을 거부(exit 3); (R-2) fit 캐시가 코드 버전과 고른 칸을 몰랐다 → 지문에 `im_training.py`(EQ는 `eq_model.py`도)의 sha256을 넣고, final fit 기록에 cell을 적어 지금 고른 (cell, best_epoch)와 비교, 다르면 TrainingError; (R-3) 원본 함수(seed_everything, identity_penalty_loss, swap_pair_order, iterate_training_batches, check_antisymmetry, check_no_leak, predictions_kcal)를 복사 대신 `gnn3.training`에서 import(3-3 마지막 줄); (R-4) TrainingError가 traceback으로 끝나 gate 파일이 없었다 → `<unit>.gates.json`에 ok false로 적고 exit 3; (R-5) EQ selftest의 EQ-1·EQ-2를 CPU float64로(7-3), GPU 2-epoch fit은 결정론 확인용으로 별도; (R-6) `CUBLAS_WORKSPACE_CONFIG`는 `--arm EQ`/`--arm=EQ`에만 두고 다른 arm은 상속값을 지움; warn_only 모드는 경고를 보이게 하고 `environment()`에 기록; (R-7) `P_report.json`(timestamp 포함)은 등록 sha256에서 빼고 내용 파일만 등록, `prep.current()`는 입력 sha256도 확인; (R-8) `compare.py`: P_main para 묶음 중복 제거, 학습 곡선 점의 비율 라벨을 반복문에서 모음, 비용 표를 (arm, model) 한 줄 + 칸별 열로; (R-9) `report.py`: C/E가 없는 중단 경로에서도 1·6·8절을 쓰고, 보조 표의 판정 열을 "방향(설명용)"으로, arm 행의 비고를 조건에 맞게; (R-10) fig2의 외삽 구간을 점선·빈 원·"extrapolation, not measured"로 구분; (R-11) `submit_train.sh`에 squeue 칸 수 검사, 로그인 노드 mkdir 제거; `run.slurm`의 추가 주석 줄 제거; `--units` 이름 검증 |
 | DEC-17 | 사전 등록 뒤 코드를 고쳐 다시 등록할 때 끝난 unit의 처리 | 지문에 코드 sha256이 들어가므로 캐시된 fit은 스스로 거부된다(TrainingError). 영향을 받는 unit은 `train_unit.py --replace-stale`로 다시 낸다: 지문이 다른 unit 파일(`<이름>.json`·`.parquet`·`__seed*.pt`·`.gates.json`·fit 캐시 폴더)을 `$IM/units/stale/<이름>__<시각>/`으로 옮기고 다시 학습한다(지문이 같으면 캐시 그대로) |
 | DEC-18 | 2026-11-30 22:38·22:46: EQ fold 0·1의 튜닝 칸 4×128이 epoch 25·36에서 loss가 무한대로 발산(`training loss not finite`). 4×64 칸은 정상(val 0.332·0.406, EQ-1 통과). PaiNN식 벡터 경로에 정규화가 없어(7-2, DEC-4) 넓은 모델이 공통 규칙(lr 1e-3)에서 불안정하다. 원래 코드는 비유한 loss를 TrainingError로 STOP | (a) |
-| DEC-20 | 2026-12-01 00:41 (job 1105864_2 = 수리 사슬 EQ′ fold 2): 튜닝 칸 4×128·6×128이 발산해 제외되고 6×64(val 0.4178, epoch 47)가 뽑혔는데, **최종 fit(seed 20261019)이 epoch 10에서 발산**했다(`training loss not finite`). DEC-18 규칙: "최종 fit이 발산하면 unit 실패(EQ 중단)" | (a) |
 | DEC-19 | DEC-18의 코드 수정은 AP 1–4가 돌고 EQ 3–4·LC 0–4가 대기 중일 때 했다. 그 뒤 시작한 EQ 3·LC 0–4 task는 사전 등록 gate(`im_training.py`·`train_unit.py` sha256 불일치)에서 exit 3으로 멈췄고, collect·compare·report는 의존성 무효로 지워졌다 | gate가 의도대로 등록되지 않은 코드의 학습을 막은 것이므로 결과 손실은 없다(시작도 안 한 unit). 수리 사슬 `jobs/submit_repair.sh`: R0′(selftest ::: CTRL `--replace-stale`) → EQ′·LC′ array(`--replace-stale`, afterok R0′) → collect(afterok AP 1105250 : EQ′ : LC′) → compare → figures ::: report. 교훈: 등록 파일을 고칠 때는 대기 중인 array task가 gate에서 죽는다 — 수정 전에 대기 task를 비우거나(이번처럼) 수리 사슬에서 다시 낸다 |
+| DEC-20 | 2026-12-01 00:41 (job 1105864_2 = 수리 사슬 EQ′ fold 2): 튜닝 칸 4×128·6×128이 발산해 제외되고 6×64(val 0.4178, epoch 47)가 뽑혔는데, **최종 fit(seed 20261019)이 epoch 10에서 발산**했다(`training loss not finite`). DEC-18 규칙: "최종 fit이 발산하면 unit 실패(EQ 중단)" | (a) |
 
 ## 8. 중단한 arm
 
-- EQ: collect에서 제외(`--arms AP,LC`); 사유는 DECISIONS.md.
+- EQ: collect에서 제외(`--arms AP,LC`). unit gate 실패: EQ__f2 (DivergenceError: training loss not finite at epoch 10 (cell {'n_layers': 6, 'width': 64})); EQ__f4 (DivergenceError: training loss not finite at epoch 62 (cell {'n_layers': 4, 'width': 128})). 사유는 DECISIONS.md(DEC-18, DEC-20).
 
 ## 9. 그림 (`results/figures/`)
 
