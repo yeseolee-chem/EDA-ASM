@@ -1,6 +1,6 @@
 # ABL3 실행 보고 — 기준 없는 3출력 모델(B0)과 부품을 하나씩 바꾼 ablation
 
-- 지시서 `docs/specs/ABL3.md` · 브랜치 `abl3` · 결과 commit `f0ea8ace`
+- 지시서 `docs/specs/ABL3.md` · 브랜치 `abl3` · 결과 commit `d1619619` · push한 HEAD `d1619619`
 - scratch `/gpfs/tmp_cpu2/yeseo1ee/abl3` (unit, pool 표, C_fam), 결과 `analysis/abl3/results/`, manifest `results/abl3.json`, 사전 등록 `results/PREREG_ABL3.md`
 - B0 = 같은 계열 안 모든 짝으로 학습 + 출력 3개(strain, inter, solv; barrier = 합) + loss B안(4열 L1) + GNN3 구조. arm 11개는 B0에서 하나씩만 바꾼다. 참고 행 GNN3R2 = 이전 모델(기준 짝 + 4출력)의 CV 예측. 평가는 모두 P_main(H 기준 짝 6,978개, 44 core), 채점 코드 `gnn3.metrics`.
 
