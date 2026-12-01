@@ -274,8 +274,15 @@ def main() -> int:
                 L.append(f"- {a}: Phase P의 gate 실패 ({[g for g in p['failed'] if p['gates'][g].get('arm') == a]}).")
             elif why:
                 L.append(f"- {a}: unit gate 실패 {why}.")
-            else:
-                L.append(f"- {a}: collect에서 제외(`--arms {','.join(c['arms'])}`); 사유는 DECISIONS.md.")
+            else:                                                  # excluded from collect: read the unit gate files directly
+                failed = []
+                for name in C.unit_names(a):
+                    g = read_or(C.UNITS / f"{name}.gates.json")
+                    if g is not None and not g.get("ok", True):
+                        errors = [str(v.get("error", k)) for k, v in g.get("gates", {}).items() if isinstance(v, dict) and not v.get("ok", True)]
+                        failed.append(f"{name} ({'; '.join(errors)[:120]})")
+                L.append(f"- {a}: collect에서 제외(`--arms {','.join(c['arms'])}`). unit gate 실패: " + ("; ".join(failed) if failed else "없음")
+                         + ". 사유는 DECISIONS.md(DEC-18, DEC-20).")
     else:
         L.append("- 없음.")
     L += ["", "## 9. 그림 (`results/figures/`)", ""] + [f"- `{f}` — {d}" for f, d in FIGS.items() if f in figs.get("made", [])] + [""]
