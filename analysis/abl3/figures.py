@@ -133,7 +133,11 @@ def fig2(long, cost, arms):
     structure = [a for a in ("G", "A0G", "A", "B0") if a in arms]
     params = cost.set_index("arm").n_parameters_chosen_mean
     fig, axes = plt.subplots(1, 4, figsize=(183 * MM, 58 * MM))
-    xs = sorted({float(params[a]) for a in structure})
+    sizes = sorted({float(params[a]) for a in structure})
+    xs = []                                                                       # one tick per distinct size (A and B0 nearly coincide)
+    for v in sizes:
+        if not xs or v / xs[-1] > 1.5:
+            xs.append(v)
     offsets = {"G": (4, 3), "A0G": (4, 3), "A": (4, 4), "B0": (4, -9)}          # A and B0 share almost the same size
     for ax, t in zip(axes, C.CHANNELS):
         for arm in structure:
@@ -143,9 +147,9 @@ def fig2(long, cost, arms):
             ax.annotate(arm, (x, mae), textcoords="offset points", xytext=offsets.get(arm, (4, 3)), fontsize=6.5, color=INK)
             rows.append(dict(target=t, arm=arm, n_parameters=x, mae=mae, ci_lo=lo, ci_hi=hi))
         ax.set_xscale("log")
-        ax.set_xlim(xs[0] / 2.5, xs[-1] * 3.5)
+        ax.set_xlim(sizes[0] / 2.5, sizes[-1] * 3.5)
         ax.set_xticks(xs)
-        ax.set_xticklabels([f"{v / 1000:.0f}k" for v in xs])                        # the few real sizes, not log minor ticks
+        ax.set_xticklabels([f"{v / 1000:.0f}k" for v in xs], rotation=45, ha="right")   # the few real sizes, not log minor ticks
         ax.xaxis.set_minor_formatter(plt.NullFormatter())
         ax.tick_params(axis="x", which="minor", length=0)
         ax.set_title(t, loc="left")

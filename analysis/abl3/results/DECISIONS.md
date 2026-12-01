@@ -36,3 +36,5 @@ fake_units, jobs)에서 복사했다(`results/COPY.json`, `COPY_DIFF.patch`).
 
 | # | 상황 | 선택지 | 고른 것 | 이유 |
 |---|---|---|---|---|
+| DEC-23 | 2026-12-01 06:5x 사용자: "gpu1에 대기열이 길다면 다른 gpu도 가능". gpu1(RTX 3090)은 실행 44 · 대기 42, gpu2(A10)는 실행 18 · 대기 ~9, gpu3–5는 더 길다. 지시서 0-7 "GPU는 RTX 3090만" 완화 | (a) arm array를 `-p gpu1,gpu2 --gres=gpu:1`로(먼저 비는 쪽), R0는 RTX 3090 그대로 (b) gpu1만 유지 | (a) 대기 중이던 B0(원소 2–4) · B0S · REF array를 `scontrol update`로 옮기고, 런처(1106261 → 재제출)의 기본값을 gpu1,gpu2로 바꿈 | R0(bit 재현)는 이미 RTX 3090에서 통과. arm 비교에 GPU 종류(3090 / A10)가 섞이지만 unit마다 GPU 모델을 기록하고(`environment.gpu`, C_units.csv · 비용 표), 그 수치 차이는 seed 차이(B0S)보다 훨씬 작다. 사용자 지시 |
+| DEC-24 | 2026-12-01 07:5x 사용자: "gpu 1,2 뿐만 아니라 3456 아무거나 써도 됨. 빠른 것으로 제출" | — | arm array의 partition을 `gpu1,gpu2,gpu3,gpu4,gpu5,gpu6`(RTX 3090 / A10 / A6000 Ada / A6000)으로 넓힘(`scontrol update` + 런처 기본값, 런처 재제출). R0는 RTX 3090에서 이미 통과 | 사용자 지시; GPU 모델은 unit마다 기록 |

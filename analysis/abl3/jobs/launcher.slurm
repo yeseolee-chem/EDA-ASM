@@ -17,7 +17,10 @@ set -uo pipefail
 cd "${SLURM_SUBMIT_DIR:?}" || exit 2
 AB=${ABL3_SCRATCH:-/gpfs/tmp_cpu2/yeseo1ee/abl3}; L=$AB/logs; U=$AB/units; RES=analysis/abl3/results
 T=--time=48:00:00; K=--kill-on-invalid-dep=yes
-G="-p ${ABL3_GPU_PARTITION:-gpu1} --gres=gpu:rtx3090:1 --cpus-per-task=4 --mem=32G"
+# arms: any GPU partition, whichever starts first (user 2026-12-01: "gpu 1-6 아무거나, 빠른 것으로"; DEC-23 / DEC-24);
+# R0 stays on the RTX 3090 (bit-identity with GNN3R2)
+G="-p ${ABL3_GPU_PARTITION:-gpu1,gpu2,gpu3,gpu4,gpu5,gpu6} --gres=${ABL3_GRES:-gpu:1} --cpus-per-task=4 --mem=32G"
+G0="-p gpu1 --gres=gpu:rtx3090:1 --cpus-per-task=4 --mem=32G"
 CPU="-p ${ABL3_CPU_PARTITION:-cpu1,cpu2}"
 X="--export=ALL,GNN3_SCRATCH=$AB,ABL3_SCRATCH=$AB"
 RUN=analysis/abl3/jobs/run.slurm
@@ -51,7 +54,7 @@ elif [ -f "$RES/C_selftest.json" ] && ! grep -q '"all_pass": true' "$RES/C_selft
   log "STOP: the self-test C-1..C-8 did not pass ($RES/C_selftest.json); nothing submitted"; exit 3
 else
   wait_slots 1
-  r0=$(submit $G $T -J abl3_r0 --output=$L/%x_%j.out $X $RUN analysis/abl3/train_unit.py --selftest ::: analysis/abl3/train_unit.py --arm CTRL --fold 4) || exit 2
+  r0=$(submit $G0 $T -J abl3_r0 --output=$L/%x_%j.out $X $RUN analysis/abl3/train_unit.py --selftest ::: analysis/abl3/train_unit.py --arm CTRL --fold 4) || exit 2
   log "R0 submitted $r0"
 fi
 # --- the 12 arms, one array of 5 folds each, in the order of spec 12
