@@ -1,0 +1,584 @@
+{
+ "spec": "docs/specs/ESPF.md 4",
+ "written": "2026-12-02 12:23:19",
+ "slurm_job": "1108930",
+ "changes": [
+  {
+   "id": "F-1",
+   "espb": "E-B \ud559\uc2b5 \uc9dd = \uae30\uc900 \uc9dd(split json train \ubaa9\ub85d, fold\ub2f9 \uc57d 6.7\ucc9c)",
+   "espf": "\uadf8 fit\uc758 \uacc4\uc5f4 pool(`$AB/P/fam_train_f<k>.parquet`); \ubaa8\ub378\ubcc4 \uc0ac\uc6a9 \ubc29\uc2dd\uc740 0-3",
+   "why": "B0\uc640 \uac19\uc740 \ud559\uc2b5 \uc9dd"
+  },
+  {
+   "id": "F-2",
+   "espb": "E-A(\ubc18\uc751\ubcc4 \uc808\ub300\uac12) \ud559\uc2b5",
+   "espf": "\ub2e4\uc2dc \ud559\uc2b5\ud558\uc9c0 \uc54a\uc74c; ESPB unit \uadf8\ub300\ub85c, test \uc9dd \uc608\uce21\ub9cc T_fam\uc73c\ub85c \ub113\ud798",
+   "why": "\uac19\uc740 \ud559\uc2b5 \ubc18\ubcf5 \uc5c6\uc74c"
+  },
+  {
+   "id": "F-3",
+   "espb": "\ub300\ud45c \uc120\ud0dd \uc810\uc218 = inner val \uae30\uc900 \uc9dd MAE",
+   "espf": "inner val \ubc18\uc751\uc73c\ub85c \ub9cc\ub4e0 \uacc4\uc5f4 \uc548 \ubaa8\ub4e0 \uc9dd(V_fam) MAE",
+   "why": "B0\uc758 \uac80\uc99d \uc9dd\uacfc \uac19\uc74c"
+  },
+  {
+   "id": "F-4",
+   "espb": "\ud3c9\uac00 = P_main\uacfc test_all",
+   "espf": "P_H\uc640 T_fam",
+   "why": "abl3\uc640 \uac19\uc740 \ub450 \uc9d1\ud569"
+  },
+  {
+   "id": "F-5",
+   "espb": "\ud2b9\uc9d5 scale = \ud559\uc2b5 \uc9dd\uc5d0\uc11c",
+   "espf": "\uadf8 fit\uc758 pool \uc804\uccb4\uc5d0\uc11c",
+   "why": "\uac19\uc740 fit \uc548\uc758 \ubaa8\ub4e0 \ubaa8\ub378\uc774 \uac19\uc740 scale"
+  }
+ ],
+ "pool_use": [
+  {
+   "model": "EB-Ridge",
+   "pairs": "pool \uc804\uccb4",
+   "why": "\uc120\ud615\uc774\ub77c 21\ub9cc \u00d7 46\uc5d0\uc11c\ub3c4 \ubc14\ub85c \ud480\ub9b0\ub2e4"
+  },
+  {
+   "model": "EB-KRR, EB-SVR",
+   "pairs": "fit\ub9c8\ub2e4 pool\uc5d0\uc11c m = N_fit\uac1c \ubb34\uc791\uc704 \ube44\ubcf5\uc6d0 \ucd94\ucd9c(`rng([20261202, k, j])`, j = inner 0\u20133, \ucd5c\uc885 4); \ud55c fit \uc548\uc5d0\uc11c \ubaa8\ub4e0 \ubaa8\ub378\u00b7\ud0c0\uae43\uc774 \uac19\uc740 \ud45c\ubcf8",
+   "why": "m = N\uc740 B0\uc758 epoch\ub2f9 \uc9dd \uc218\uc774\uace0 ESPB\uc758 \ud559\uc2b5 \uc9dd \uc218\uc640 \uac70\uc758 \uac19\ub2e4"
+  },
+  {
+   "model": "EB-NN2, EB-NN4",
+   "pairs": "B0\uc758 epoch \uaddc\uce59: \ub9e4 epoch pool\uc5d0\uc11c N_fit\uac1c\ub97c \uc0c8\ub85c \ubf51\ub294\ub2e4(`rng([20261202, k, j, seed])`, 500 epoch \u00d7 1, batch 32, shuffle off)",
+   "why": "B0\uc640 \uac19\uc740 \ubc29\uc2dd, ESPB NN\uacfc \uac19\uc740 step \uc218"
+  },
+  {
+   "model": "S-1",
+   "pairs": "EB-Ridge\ub97c m = N \ud45c\ubcf8(\ucd5c\uc885 fit, j = 4)\uc73c\ub85c \ub2e4\uc2dc \ud559\uc2b5(\uace0\ub978 alpha)",
+   "why": "\ubcf4\uace0\ub9cc"
+  },
+  {
+   "model": "S-2",
+   "pairs": "EB-KRR\u00b7EB-SVR \uace0\ub978 \uce78, \ucd5c\uc885 fit\ub9cc m = 2N(`rng([20261202, k, 5])`)",
+   "why": "\ubcf4\uace0\ub9cc"
+  }
+ ],
+ "excluded": [
+  {
+   "item": "B0, REF \uc7ac\ud559\uc2b5",
+   "why": "abl3 \uc608\uce21 \uadf8\ub300\ub85c"
+  },
+  {
+   "item": "E-A \uc7ac\ud559\uc2b5",
+   "why": "F-2"
+  },
+  {
+   "item": "ESPB-REF\uc758 NN \ud6c4\ubcf4 \uc7ac\ud559\uc2b5",
+   "why": "\ube44\uacb0\uc815\uc801; ESPB \ub300\ud45c\ub294 4\uac1c \ud0c0\uae43 \ubaa8\ub450 EB-SVR"
+  },
+  {
+   "item": "XGB, feature \ud6a8\uacfc\uc640 \uad6c\uc870 \ud6a8\uacfc\ub97c \ub098\ub204\ub294 arm",
+   "why": "ESPB 0-3\uacfc \uac19\uc74c"
+  },
+  {
+   "item": "\uc774\uc804 \uacb0\uacfc \uc0ad\uc81c",
+   "why": "\ub300\uccb4\ud558\ub294 \uc774\uc804 \ud310\uc774 \uc5c6\ub2e4"
+  },
+  {
+   "item": "GNN3R2 \ud589",
+   "why": "\uc0ac\uc6a9\uc790 \uacb0\uc815 2026-12-02: \uae30\uc900 \ubaa8\ub378\uc740 B0"
+  }
+ ],
+ "rules": {
+  "sample_seed": 20261202,
+  "final_j": 4,
+  "s2_j": 5,
+  "tune_val": [
+   10000,
+   99
+  ],
+  "chunk": 20000,
+  "nn_epochs": 500,
+  "nn_batch": 32,
+  "flip": false,
+  "scale": "whole pool of the fit"
+ },
+ "same_as_espb": {
+  "features": "ESPLEY46",
+  "folds": "GNN3R2 core 5-fold",
+  "inner": "GroupKFold(4, core) = P_inner_folds.csv",
+  "models": [
+   "Ridge",
+   "KRR",
+   "SVR",
+   "NN2",
+   "NN4"
+  ],
+  "grid": {
+   "Ridge": [
+    0.0001,
+    0.001,
+    0.01,
+    0.1,
+    1,
+    10,
+    100,
+    1000
+   ],
+   "KRR_alpha": [
+    1e-05,
+    0.0001,
+    0.001,
+    0.01,
+    0.1,
+    1
+   ],
+   "gammas": [
+    3e-05,
+    0.0001,
+    0.0003,
+    0.001,
+    0.003,
+    0.01,
+    0.03,
+    0.1
+   ],
+   "SVR_C": [
+    1,
+    10,
+    100,
+    1000
+   ],
+   "SVR_eps": [
+    0.05,
+    0.1,
+    0.5
+   ],
+   "cells": {
+    "Ridge": 8,
+    "KRR": 384,
+    "SVR": 768
+   }
+  },
+  "seeds": {
+   "tune": 23,
+   "cv": 22,
+   "final": [
+    22,
+    23,
+    14,
+    1,
+    2
+   ]
+  },
+  "antisym_tol": 1e-06,
+  "antisym_n": 200
+ },
+ "selection": {
+  "candidates": [
+   "ESPF-EA-Ridge",
+   "ESPF-EA-KRR",
+   "ESPF-EA-SVR",
+   "ESPF-EA-NN2",
+   "ESPF-EA-NN4",
+   "ESPF-EB-Ridge",
+   "ESPF-EB-KRR",
+   "ESPF-EB-SVR",
+   "ESPF-EB-NN2",
+   "ESPF-EB-NN4"
+  ],
+  "score": "mean over 5 outer folds of the mean over 4 inner folds of the V_fam MAE",
+  "tie_order": "EA, EB; Ridge, KRR, SVR, NN2, NN4",
+  "order_enforced": "C_selection.csv before test rows"
+ },
+ "primary": {
+  "sets": [
+   "P_H",
+   "T_fam"
+  ],
+  "targets": [
+   "strain",
+   "inter",
+   "solv",
+   "barrier"
+  ],
+  "statistic": "MAE(ESPF) - MAE(B0)",
+  "relative": "d / MAE(B0), CI from the same resamples",
+  "test": "gnn3.metrics.bootstrap_mae_difference, core bootstrap",
+  "n": 2000,
+  "seed": 20261019,
+  "holm": "all 8 tests",
+  "reading": "Holm p < 0.05 & d > 0 -> B0 lower; Holm p < 0.05 & d < 0 -> ESPF lower; else \ucc28\uc774 \uc5c6\uc74c"
+ },
+ "secondary": {
+  "two_by_two": [
+   "B0",
+   "REF",
+   "ESPF",
+   "ESPB-REF"
+  ],
+  "effects": [
+   "Delta_GNN = MAE(B0) - MAE(REF)",
+   "Delta_ESP = MAE(ESPF) - MAE(ESPB-REF)",
+   "interaction = Delta_ESP - Delta_GNN"
+  ],
+  "paired_bootstrap": "same core resamples",
+  "subsets": [
+   "P_H pos p/m/o/direct",
+   "P_H series R1/R2",
+   "P_H para",
+   "T_fam series"
+  ],
+  "zero_predictor": true,
+  "candidates": true,
+  "sensitivity": [
+   "S-1",
+   "S-2"
+  ],
+  "consistency": {
+   "triplets": 20000,
+   "seed": 20261130
+  }
+ },
+ "interpretation": [
+  {
+   "result": "\uc8fc \ube44\uad50 8\uac1c \ubaa8\ub450 \"B0 lower\"",
+   "reading": "\uac19\uc740 \ud559\uc2b5 \uc9dd\uc744 \uc918\ub3c4 B0\uac00 \ub0ae\ub2e4 \u2192 B0\uc758 \uc6b0\uc704\ub294 \ud559\uc2b5 \uc9dd \ucc28\uc774 \ub54c\ubb38\uc774 \uc544\ub2c8\ub2e4"
+  },
+  {
+   "result": "\uc77c\ubd80\ub9cc \"B0 lower\"",
+   "reading": "\uadf8 \uc9d1\ud569\u00b7\ud0c0\uae43\uc5d0\uc11c\ub9cc B0\uac00 \ub0ae\ub2e4\uace0 \uc801\ub294\ub2e4"
+  },
+  {
+   "result": "\"ESPF lower\"\uac00 \ud558\ub098\ub77c\ub3c4",
+   "reading": "\uadf8\ub300\ub85c \ubcf4\uace0\ud55c\ub2e4(STOP \uc544\ub2d8). B0\uac00 \ud544\uc694\ud55c \uc774\uc720\ub97c \ub2e4\uc2dc \ub17c\uc758\ud574\uc57c \ud55c\ub2e4\uace0 \uc801\ub294\ub2e4"
+  },
+  {
+   "result": "\u0394_ESP < 0 (CI\uac00 0 \ubbf8\ub9cc)",
+   "reading": "\ubaa8\ub4e0 \uc9dd \ud559\uc2b5\uc758 \uc774\ub4dd\uc774 Espley-type\uc5d0\ub3c4 \uc788\ub2e4"
+  },
+  {
+   "result": "\uc0c1\ud638\uc791\uc6a9 CI\uac00 0\uc744 \ud3ec\ud568",
+   "reading": "\uc774\ub4dd\uc758 \ud06c\uae30\uac00 \ub450 \ubaa8\ub378\uc5d0\uc11c \ub2e4\ub974\ub2e4\uace0 \ub9d0\ud560 \uc218 \uc5c6\ub2e4"
+  }
+ ],
+ "p_gates": {
+  "P-1": true,
+  "P-2": true,
+  "P-3": true,
+  "P-4": true,
+  "P-5": true,
+  "P-6": true,
+  "P-7": true
+ },
+ "p_all_pass": true,
+ "p_report_sha256": "2f163468722107bd075ec05e6f12c0034f0bb578ac266e30d7cf210def1bbd11",
+ "fits": {
+  "f0_j0": {
+   "n_fit": 5144,
+   "m_pool": 165044,
+   "m_sample": 5144,
+   "n_vfam": 60239
+  },
+  "f0_j1": {
+   "n_fit": 5148,
+   "m_pool": 164860,
+   "m_sample": 5148,
+   "n_vfam": 60423
+  },
+  "f0_j2": {
+   "n_fit": 5139,
+   "m_pool": 174317,
+   "m_sample": 5139,
+   "n_vfam": 50966
+  },
+  "f0_j3": {
+   "n_fit": 5137,
+   "m_pool": 171628,
+   "m_sample": 5137,
+   "n_vfam": 53655
+  },
+  "f0_j4": {
+   "n_fit": 6856,
+   "m_pool": 225283,
+   "m_sample": 6856,
+   "n_vfam": 0
+  },
+  "f0_j5": {
+   "n_fit": 6856,
+   "m_pool": 225283,
+   "m_sample": 13712,
+   "n_vfam": 0
+  },
+  "f1_j0": {
+   "n_fit": 5140,
+   "m_pool": 158982,
+   "m_sample": 5140,
+   "n_vfam": 56983
+  },
+  "f1_j1": {
+   "n_fit": 5141,
+   "m_pool": 157273,
+   "m_sample": 5141,
+   "n_vfam": 58692
+  },
+  "f1_j2": {
+   "n_fit": 5128,
+   "m_pool": 168262,
+   "m_sample": 5128,
+   "n_vfam": 47703
+  },
+  "f1_j3": {
+   "n_fit": 5132,
+   "m_pool": 163378,
+   "m_sample": 5132,
+   "n_vfam": 52587
+  },
+  "f1_j4": {
+   "n_fit": 6847,
+   "m_pool": 215965,
+   "m_sample": 6847,
+   "n_vfam": 0
+  },
+  "f1_j5": {
+   "n_fit": 6847,
+   "m_pool": 215965,
+   "m_sample": 13694,
+   "n_vfam": 0
+  },
+  "f2_j0": {
+   "n_fit": 5342,
+   "m_pool": 174395,
+   "m_sample": 5342,
+   "n_vfam": 54375
+  },
+  "f2_j1": {
+   "n_fit": 5375,
+   "m_pool": 169946,
+   "m_sample": 5375,
+   "n_vfam": 58824
+  },
+  "f2_j2": {
+   "n_fit": 5355,
+   "m_pool": 167645,
+   "m_sample": 5355,
+   "n_vfam": 61125
+  },
+  "f2_j3": {
+   "n_fit": 5354,
+   "m_pool": 174324,
+   "m_sample": 5354,
+   "n_vfam": 54446
+  },
+  "f2_j4": {
+   "n_fit": 7142,
+   "m_pool": 228770,
+   "m_sample": 7142,
+   "n_vfam": 0
+  },
+  "f2_j5": {
+   "n_fit": 7142,
+   "m_pool": 228770,
+   "m_sample": 14284,
+   "n_vfam": 0
+  },
+  "f3_j0": {
+   "n_fit": 5412,
+   "m_pool": 173502,
+   "m_sample": 5412,
+   "n_vfam": 55652
+  },
+  "f3_j1": {
+   "n_fit": 5412,
+   "m_pool": 168090,
+   "m_sample": 5412,
+   "n_vfam": 61064
+  },
+  "f3_j2": {
+   "n_fit": 5406,
+   "m_pool": 172765,
+   "m_sample": 5406,
+   "n_vfam": 56389
+  },
+  "f3_j3": {
+   "n_fit": 5418,
+   "m_pool": 173105,
+   "m_sample": 5418,
+   "n_vfam": 56049
+  },
+  "f3_j4": {
+   "n_fit": 7216,
+   "m_pool": 229154,
+   "m_sample": 7216,
+   "n_vfam": 0
+  },
+  "f3_j5": {
+   "n_fit": 7216,
+   "m_pool": 229154,
+   "m_sample": 14432,
+   "n_vfam": 0
+  },
+  "f4_j0": {
+   "n_fit": 4874,
+   "m_pool": 158107,
+   "m_sample": 4874,
+   "n_vfam": 54136
+  },
+  "f4_j1": {
+   "n_fit": 4881,
+   "m_pool": 156160,
+   "m_sample": 4881,
+   "n_vfam": 56083
+  },
+  "f4_j2": {
+   "n_fit": 4888,
+   "m_pool": 158284,
+   "m_sample": 4888,
+   "n_vfam": 53959
+  },
+  "f4_j3": {
+   "n_fit": 4860,
+   "m_pool": 164178,
+   "m_sample": 4860,
+   "n_vfam": 48065
+  },
+  "f4_j4": {
+   "n_fit": 6501,
+   "m_pool": 212243,
+   "m_sample": 6501,
+   "n_vfam": 0
+  },
+  "f4_j5": {
+   "n_fit": 6501,
+   "m_pool": 212243,
+   "m_sample": 13002,
+   "n_vfam": 0
+  }
+ },
+ "sha256": {
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-espf/analysis/espf/ef_common.py": "473f2dc104872b344a49a3f202a6303d8d52798482536a1ce259d37ea8e23311",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-espf/analysis/espf/ref_tfam.py": "196949074622bda588937ab757561c3e4453a0d3e56c1f6074ff8666f6e8e716",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-espf/analysis/espf/ef_train.py": "4a4a18f4ff005682574170590973f83a7ed3efbd4ba3063c730b0ba66f4f18ef",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-espf/analysis/espf/collect.py": "a7ccf2b726cd1f19e60ab4c708d3757ce51ff1766e5b417ab8976716250c0232",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-espf/analysis/espf/compare.py": "7333138a7625b1dc404b96dc2dbbf7a49896cc8c74391b268b464c88d2024c4d",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-espf/analysis/espf/results/P_fits.csv": "9c13240a6cfaffd9322483b3755937a86039a6dd12f1d7745cd52b2b8c165eac",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-espf/analysis/espf/results/P_report.json": "2f163468722107bd075ec05e6f12c0034f0bb578ac266e30d7cf210def1bbd11",
+  "/gpfs/tmp_cpu2/yeseo1ee/abl3/P/fam_train_f0.parquet": "f8eaa5e645ecf01f3268a4a248f2a7d39c95f5d601f49ace4917fe53c6c0d103",
+  "/gpfs/tmp_cpu2/yeseo1ee/abl3/P/fam_test_f0.parquet": "4f1cddfc6e3739a4da5f581bf840a1b4e43a7ec8c096ee7bd0babb8f19a0d419",
+  "/gpfs/tmp_cpu2/yeseo1ee/abl3/P/fam_train_f1.parquet": "0b89273c970edd1ce88ac7b5571c608bc90c5dd6547689c6d0ba1704fa2bafae",
+  "/gpfs/tmp_cpu2/yeseo1ee/abl3/P/fam_test_f1.parquet": "dcc726b504cbdc2c5ca452b0aba8378fa1ba9f263e59f025996f214ccaa23e22",
+  "/gpfs/tmp_cpu2/yeseo1ee/abl3/P/fam_train_f2.parquet": "1a767dbd31e5f5b28fdf29a7bcc01d8861b614246ce0d378f171bd2f1a7fc398",
+  "/gpfs/tmp_cpu2/yeseo1ee/abl3/P/fam_test_f2.parquet": "151d6ab1b773775b425b7bba448eae1814379234f8969faca893e386ccef12c9",
+  "/gpfs/tmp_cpu2/yeseo1ee/abl3/P/fam_train_f3.parquet": "006c8a29f5cbe6c882f55a85608e5214cfa0bc020966a778c511439204be8bc8",
+  "/gpfs/tmp_cpu2/yeseo1ee/abl3/P/fam_test_f3.parquet": "43361e18eb8382c767b18be2c2c0f28135feba8c443c6110c300f8bf18f0128f",
+  "/gpfs/tmp_cpu2/yeseo1ee/abl3/P/fam_train_f4.parquet": "75a5bc9311ba478060711e0df0e9e90a90344afe4b6fb0dc9efa4068a7fdb79f",
+  "/gpfs/tmp_cpu2/yeseo1ee/abl3/P/fam_test_f4.parquet": "dbdfdede385730bfffa4c01d1acea59b432795ebac9de3fdd314dbdba9b8c91b",
+  "/gpfs/tmp_cpu2/yeseo1ee/abl3/P/families.parquet": "57f4316cb3f048789e7d616d31ec5d5ae805adb414db03f5ca7ecabb56051939",
+  "/gpfs/tmp_cpu2/yeseo1ee/espb/P/X46.parquet": "e9163ce9586e17be3ad937c7b4932fc2c9ea144e7419f5f5c7feec24b26c89b4",
+  "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-espf/analysis/espb/results/P_inner_folds.csv": "cf94c9c02b34615312bff7fb4928f994cd4f97e3416b45db8ccac718733255ee"
+ },
+ "copies": [
+  {
+   "original": "analysis/espb/eb_common.py",
+   "copy": "analysis/espf/ef_common.py",
+   "original_sha256": "51660eb1b322fa4d2f5788bc3e2fcce1a9a208d6023a7c69150f4e23e1f2053a",
+   "copy_sha256": "473f2dc104872b344a49a3f202a6303d8d52798482536a1ce259d37ea8e23311",
+   "original_in_origin_abl3": true,
+   "diff_lines": 242
+  },
+  {
+   "original": "analysis/espb/eb_train.py",
+   "copy": "analysis/espf/ef_train.py",
+   "original_sha256": "8d13bdf846d3cf1b0928f11a0398a34e25136aad5f7c19b0075e098dfc590eb3",
+   "copy_sha256": "4a4a18f4ff005682574170590973f83a7ed3efbd4ba3063c730b0ba66f4f18ef",
+   "original_in_origin_abl3": true,
+   "diff_lines": 685
+  },
+  {
+   "original": "analysis/espb/prep.py",
+   "copy": "analysis/espf/prep.py",
+   "original_sha256": "eedc98071c7f54a1e90a4174d4e450016db4ace597f3895630d99230aa791869",
+   "copy_sha256": "75959a0442fac1f7c8b5d8ee9e9b4e95a8e41eee4e33d21a75e07136c8502d86",
+   "original_in_origin_abl3": true,
+   "diff_lines": 281
+  },
+  {
+   "original": "analysis/espb/s0_start.py",
+   "copy": "analysis/espf/s0_start.py",
+   "original_sha256": "aecea248657e0598266f9b9e329b09ef2a7ac2ac5551d414500d8cf8ca179d04",
+   "copy_sha256": "a2f88f312be8f6699600ffdfc6a62fe5a1278e422a3de0a5802c536bd3e3fd3b",
+   "original_in_origin_abl3": true,
+   "diff_lines": 232
+  },
+  {
+   "original": "analysis/espb/prereg.py",
+   "copy": "analysis/espf/prereg.py",
+   "original_sha256": "63a920202980def57b2cfe84d0772c175d4e0c16fac9d01cdfe00a40f0c7b27a",
+   "copy_sha256": "afa612afa3b113b52a2ff3406bdd613e473d13813ecbc1fc851dfbe2f8453d66",
+   "original_in_origin_abl3": true,
+   "diff_lines": 205
+  },
+  {
+   "original": "analysis/espb/collect.py",
+   "copy": "analysis/espf/collect.py",
+   "original_sha256": "23f06897d90b6aa4dfbc673d45e3b2096a72151ed3c5912c7c31f995a861cdea",
+   "copy_sha256": "a7ccf2b726cd1f19e60ab4c708d3757ce51ff1766e5b417ab8976716250c0232",
+   "original_in_origin_abl3": true,
+   "diff_lines": 372
+  },
+  {
+   "original": "analysis/abl3/compare.py",
+   "copy": "analysis/espf/compare.py",
+   "original_sha256": "07cfe39e5a3198fec251699e3b7a32d440862b3a9dc9d6cee1e43f16ad7326bb",
+   "copy_sha256": "7333138a7625b1dc404b96dc2dbbf7a49896cc8c74391b268b464c88d2024c4d",
+   "original_in_origin_abl3": true,
+   "diff_lines": 587
+  },
+  {
+   "original": "analysis/abl3/figures.py",
+   "copy": "analysis/espf/figures.py",
+   "original_sha256": "daf114ed6a8c6519dc45f0e3d444aea2c23f41238a94886c3d7d0e1bb8f3cc7d",
+   "copy_sha256": "9a507b8b1f142122de88e0058b25172ea874e566656615f64d90cf6d2be4c2c9",
+   "original_in_origin_abl3": true,
+   "diff_lines": 385
+  },
+  {
+   "original": "analysis/abl3/report.py",
+   "copy": "analysis/espf/report.py",
+   "original_sha256": "f54a2a863b3a626ff7ced0fe51a297b193d1071a5fd2b6b5fa8baebe9df7168f",
+   "copy_sha256": "8926b19be765e8772838de37a1c9b5947519c94e65ecab34ee7f3765b6310555",
+   "original_in_origin_abl3": true,
+   "diff_lines": 444
+  },
+  {
+   "original": "analysis/abl3/fake_units.py",
+   "copy": "analysis/espf/fake_units.py",
+   "original_sha256": "cc62368e21fd3e7a511596272b0ccd6920dd6a0c05be2976743db7e942121d0d",
+   "copy_sha256": "7ce5f2e62966d830caa867cecf87cd440937969d643451a63ce369963ae8e85f",
+   "original_in_origin_abl3": true,
+   "diff_lines": 125
+  },
+  {
+   "original": "analysis/espb/jobs/env.sh",
+   "copy": "analysis/espf/jobs/env.sh",
+   "original_sha256": "ccd70d036f135bf4ca4343c62284b2e869e2bac4ec7f619e1c5c2df03b69e699",
+   "copy_sha256": "a4e53249070c8c0e6efef2c5c9eb460c3479417b15fba4e709d4088e1a61824d",
+   "original_in_origin_abl3": true,
+   "diff_lines": 21
+  },
+  {
+   "original": "analysis/espb/jobs/py.slurm",
+   "copy": "analysis/espf/jobs/py.slurm",
+   "original_sha256": "9c4e9df672345b5c6d5584537a5d2ff5f17b970411a00d64a74c131eadcd11d8",
+   "copy_sha256": "b836d9865e6b1bdd29f255f5a86ea9c3c32cc4b9824f7132e5b8b9389ffc18b9",
+   "original_in_origin_abl3": true,
+   "diff_lines": 7
+  },
+  {
+   "original": "analysis/espb/jobs/s0.slurm",
+   "copy": "analysis/espf/jobs/s0.slurm",
+   "original_sha256": "434b47fa38c0f3784b3daf86f6aa502155c5b0775c0457de55378f0beab93504",
+   "copy_sha256": "e16788a245e7e2d989623ca4c2a850c747e248673bae511587d4cf44d7b0deee",
+   "original_in_origin_abl3": true,
+   "diff_lines": 20
+  }
+ ]
+}
