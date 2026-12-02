@@ -153,7 +153,10 @@ def fig2(sec, name="fig2_pairs_2x2", figsize=(183 * MM, 100 * MM), size=7, trans
             if compact:
                 ax.tick_params(axis="y", labelsize=size - 2, pad=1)
             if j == 0:
-                ax.set_ylabel(f"{st} MAE (kcal/mol)" if compact else f"{SET_LABEL[st].split(' (')[0]} MAE of ΔΔ (kcal/mol)")
+                if compact:
+                    ax.set_ylabel(f"{st} MAE\n(kcal/mol)", fontsize=size - 1)     # two short lines: the rows are only ~1 in high
+                else:
+                    ax.set_ylabel(f"{SET_LABEL[st].split(' (')[0]} MAE of ΔΔ (kcal/mol)")
     labels = (["GNN: REF → B0", "Espley: ESPB-REF → ESPF", "open = reference pairs", "filled = all within-family pairs"] if compact
               else ["GNN: REF → B0", "Espley-type: ESPB-REF → ESPF", "open = trained on reference pairs", "filled = trained on all within-family pairs"])
     handles = [Line2D([], [], color=GNN, marker="o", markerfacecolor=GNN, label=labels[0]), Line2D([], [], color=ESP, marker="o", markerfacecolor=ESP, label=labels[1]),
@@ -239,7 +242,7 @@ def fig4(cand, sec, size=7):
         ax.axhline(zero, color=GREY, linewidth=0.8, linestyle=(0, (3, 2)), zorder=1)
         ax.set_xticks(range(len(C.MODELS)))
         ax.set_xticklabels(C.MODELS, rotation=45, ha="right")
-        ax.set_xlim(-0.6, len(C.MODELS) - 0.4)
+        ax.set_xlim(-0.8, len(C.MODELS) - 0.4)
         ax.set_title(t, loc="left")
         ax.set_ylim(0, top * 1.12)
     axes[0].set_ylabel("T_fam MAE of ΔΔ (kcal/mol)")
