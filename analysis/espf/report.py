@@ -132,6 +132,16 @@ def interpretation(prim: pd.DataFrame, eff: dict) -> list[str]:
     neg = [k for k, v in eff.items() if v["Espley"]["ci_hi"] < 0]
     if neg:
         out.append(f"- **Δ_ESP < 0 (CI가 0 미만)**: {', '.join(neg)} — 모든 짝 학습의 이득이 Espley-type에도 있다.")
+    # descriptive lines outside the registered table (DEC-27): the opposite signs of both effects
+    pos_esp = [k for k, v in eff.items() if v["Espley"]["ci_lo"] > 0]
+    if pos_esp:
+        out.append(f"- (설명용) **Δ_ESP > 0 (CI가 0 초과)**: {', '.join(pos_esp)} — 이 집합·타깃에서는 모든 짝 학습이 Espley-type의 MAE를 오히려 높였다.")
+    neg_gnn = [k for k, v in eff.items() if v["GNN"]["ci_hi"] < 0]
+    pos_gnn = [k for k, v in eff.items() if v["GNN"]["ci_lo"] > 0]
+    if neg_gnn:
+        out.append(f"- (설명용) **Δ_GNN < 0 (CI가 0 미만)**: {', '.join(neg_gnn)} — 모든 짝 학습이 GNN의 MAE를 낮췄다.")
+    if pos_gnn:
+        out.append(f"- (설명용) **Δ_GNN > 0 (CI가 0 초과)**: {', '.join(pos_gnn)} — 모든 짝 학습이 GNN의 MAE를 높였다.")
     span = [k for k, v in eff.items() if v["interaction"]["ci_lo"] <= 0 <= v["interaction"]["ci_hi"]]
     if span:
         out.append(f"- **상호작용 CI가 0을 포함**: {', '.join(span)} — 이득의 크기가 두 모델에서 다르다고 말할 수 없다.")
