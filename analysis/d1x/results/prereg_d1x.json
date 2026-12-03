@@ -1,0 +1,188 @@
+{
+ "spec": "docs/specs/D1X.md",
+ "at": "2026-12-03T19:00:40+0900",
+ "head_before": "261544d098da3f74b1a9dbe6a31f5aed5a5e6737",
+ "seed": 20261203,
+ "sampling": {
+  "order": "per dipole: interior rows in job_id order, numpy.random.default_rng([20261203, d_index]).permutation",
+  "d_index": {
+   "nitrile oxide": 0,
+   "azide": 1,
+   "azomethine ylide": 2,
+   "nitrone": 3,
+   "carbonyl ylide": 4
+  },
+  "first_submit": 350,
+  "target_ok": 300,
+  "cap_factor": 2.5,
+  "allocation": "largest remainder of 350 N_d / N and 300 N_d / N (ties: dipole index)",
+  "N_d": {
+   "nitrile oxide": 64000,
+   "azide": 64000,
+   "azomethine ylide": 115200,
+   "nitrone": 115200,
+   "carbonyl ylide": 115200
+  },
+  "n_d": {
+   "nitrile oxide": 48,
+   "azide": 47,
+   "azomethine ylide": 85,
+   "nitrone": 85,
+   "carbonyl ylide": 85
+  },
+  "t_d": {
+   "nitrile oxide": 41,
+   "azide": 40,
+   "azomethine ylide": 73,
+   "nitrone": 73,
+   "carbonyl ylide": 73
+  },
+  "cap_d": {
+   "nitrile oxide": 103,
+   "azide": 100,
+   "azomethine ylide": 183,
+   "nitrone": 183,
+   "carbonyl ylide": 183
+  },
+  "N": 473600,
+  "topup": "after every submitted row is finished: k_d = ceil((t_d - ok_d) / max(ok_d / finished_d, 0.3)) next rows of pi_d, cumulative <= cap_d; repeat; never skip, never raise the cap; keep ok rows above target",
+  "task_file": "D1 8 columns; priority = order rank; file order (rank, dipole index); pred_h = make_tasks_all.pred_h",
+  "k2_row": "TX053724"
+ },
+ "split": "per dipole, ok rows in pi_d order, alternately eval (1st), train (2nd), ...; label values never looked at; eval rows are never used for training, tuning or model selection",
+ "reference": {
+  "rule": "R-1 refs_q.molecule_keys (D4 key, reactot rdkit 2026.03.2); R-2 key in D1 cr2 -> E_min of the key over the cr2 rows (post-V), d1/d2/barrier re-assembled by refs_q.assemble, reference xyz = the cr2 structure; R-3 otherwise own; R-4 cr field; R-5 own - E_min reported, rows > 0.5 kcal/mol lower listed only (they still use E_min)",
+  "gates": "R-G1 |identity residual| <= 1e-6, G3 residual unchanged <= 1e-9; R-G2 cr2 spread per used key <= 0.05 kcal/mol (DECISIONS D-10)"
+ },
+ "interim": {
+  "when": "finished rows 50, 150, 250, ... (worker env INTERIM_FIRST=50 INTERIM_EVERY=100; FIX1 early check at 10 kept as in D1)",
+  "stop_if": [
+   "same-reason pipeline failures >= 3",
+   "gate failures among produced labels > 2 %",
+   "infra_fail after one rerun > 5 %",
+   "stereo_mismatch among stereo rows > 15 %"
+  ],
+  "not_stop": "ok ratio (reported next to D1's same-core ratio)",
+  "d1_ok_same_cores": {
+   "azide": 0.97,
+   "azomethine ylide": 0.79,
+   "carbonyl ylide": 0.51,
+   "nitrile oxide": 0.99,
+   "nitrone": 0.99
+  },
+  "how": "D1 aggregate_run --interim writes STOP_PENDING with its hits; the monitor applies only the four rules above (D1's 70 % ok rule is ignored) and writes $XS/queue/STOP"
+ },
+ "same_as_d1": [
+  "TS \ud0d0\uc0c9: autodE 1.4.5(e7e71b33), \ubc18\uc751\ub2f9 1\ud68c, IRC \uc5c6\uc74c, B3LYP-D3(BJ)/def2-SVP RIJCOSX SMD(water), xTB conformer (SPEC_D1_RUN \u00a76.1)",
+  "\uc785\uccb4 \ud655\uc778: stereo_check.py (\u00a76.2)",
+  "\uae30\uc900 \uad6c\uc870: make_reference.py (\u00a76.3), \uadf8 \ub4a4 D1LADDER cr2 \uaddc\uce59\uc73c\ub85c \ud1b5\uc77c (Phase R)",
+  "\uc785\ub825\uacfc \ub2e8\uc77c\uc810: build_sp_inputs.py, ORCA 6.1.1 B3LYP-D3(BJ)/def2-TZVP SMD(water), \uc785\ub825 5\uac1c\u00b7\ucd9c\ub825 7\uac1c, EDA %pal 8 (\u00a76.4\u20136.5, FIX1)",
+  "\ub77c\ubca8\uacfc \uac8c\uc774\ud2b8: assemble.py \u2192 stage3_parse.parse_one_rxn, G1\u2013G3 + \ubcf4\uc870 \uac8c\uc774\ud2b8, \ub3c5\ub9bd \uac80\uc0ac verify_job.py (\u00a77)",
+  "\uc778\ud504\ub77c \uc7ac\uc2e4\ud589: 1\ud68c \uaddc\uce59 (\u00a79.3, run_task.sh)",
+  "\uc6d0\uc18c \ud45c: Si \ucd94\uac00\ud310 (D1 import \uacbd\ub85c $B/home01/d1_env/EDA-ASM)",
+  "\uc791\uc5c5 \ud480: nurion/worker.pbs \u2192 worker_pool.sh \u2192 run_task.sh, \ubc18\uc751\ub2f9 8\ucf54\uc5b4, worker 48 GB, 48 h, SPEED=4 (D1 UBAI \uac12)"
+ ],
+ "gates_before": {
+  "N1": {
+   "cells_ok": 3220,
+   "rows_ok": 5705,
+   "cells": 3220,
+   "rows": 5705
+  },
+  "N2_N4": {
+   "N-2": {
+    "ok": true,
+    "cells": 128000
+   },
+   "N-3": {
+    "ok": true,
+    "n_bad": 0,
+    "bad": []
+   },
+   "N-4": {
+    "ok": true,
+    "n_bad": 0,
+    "bad": []
+   }
+  },
+  "N5": {
+   "ok": true,
+   "rows": 400,
+   "groups": 157
+  }
+ },
+ "sha256": {
+  "code": {
+   "analysis/d1x/x_common.py": "bd893d0db98e4f4bc4eafc661f58c2fc9a9c26be350194612631ed677e76107c",
+   "analysis/d1x/enumerate_interior.py": "bb3fae925b217adb2ad241e7fd1c7c3e44becdc4cfb0600535068c0e741aa2b0",
+   "analysis/d1x/sample.py": "6a89319d8e063a02a6bdcd4a9e10cd61a49d0927d624cea59a7fd1f4eaa37aa2",
+   "analysis/d1x/refs_cr.py": "90a3b4c50616c56ff269e0212b2f1f3028d3f60791771c030a490f5d37d9a268",
+   "analysis/d1x/collect.py": "afca8b17d1e0eca937fbf3bbc90479ef2d116189b62e6bd4c526d574c039d27c",
+   "analysis/d1x/replay_check.py": "54f4e2366b6a968c9c5b4f43070f8fc7de7f97a0b9887292088a2bd9b13c985f",
+   "analysis/d1x/runtree_edit.py": "e4ad96a78aa491fa94de13f38f09f31e496120e386c2c3c7bc9efb821ace5fbb",
+   "analysis/d1x/s0_start.py": "9753260d821453173dbd8e10a46b825bb9345586b50596972e413c8b730fbe99",
+   "analysis/d1x/n5_stereo_test.py": "0c6cc9bd177c6bc7f22293120b050da60e528ea01c2ee2f6114cf51e3cc4a161",
+   "analysis/d1x/prereg.py": "ec36ab5675a275d04161c577ef88f96cee7e26394622469591b7bed347b1a9d6",
+   "analysis/d1x/runtree/d1x_verify_only.sh": "dad6450d24df89442e046fb4a74f610de23b71b872cf16858eb910b149bdd209",
+   "analysis/d1x/jobs/submit.sh": "cc2e41c7a17af57b255a622c8d0ab8cc938b15647ee848cf27a8fa4aa04689f4",
+   "analysis/d1x/jobs/submit.slurm": "c25f75421be1b2eab65447a4c18989625ce3874eecd5fe67368dcd3803cb0a35",
+   "analysis/d1x/jobs/py.slurm": "9b57ccd1038930cc69c6169a4a72f72f8af9acc9f882ca7f737c6f3e2001ad26",
+   "analysis/d1x/jobs/n_enum.slurm": "69cb01c81505ec599026d570d7a96dafcfeeaf722fd526eeb3a17d18f48c6ec7",
+   "analysis/d1x/jobs/k1.slurm": "68d539980e96f6d5895bc89a40994caa93b70db204b8828d964844b3ccf7e996",
+   "analysis/d1x/jobs/xrun_setup.slurm": "2bd85ff9f602e27527d9cfac954873fc84319b233179d72f6903b9a34520213b",
+   "analysis/d1x/jobs/status.slurm": "6d397b0f7a0cacef8b792d26c317cbaff0025a8f214893b528e91c4dcbd4ef60",
+   "analysis/d1x/monitor.py": "984515e320624556df2ee4f131d69328bd87d187351cc514f6a19b1b1ffdcb4e",
+   "analysis/d1x/jobs/monitor.slurm": "701ecf7ce9b0018bf5bb048f2afa17ff70093f46605df4ca27e9bde4b0397c7b",
+   "analysis/d1_ladder/refs_q.py": "7c2d308f249ef2bd00bddecee42219815c76c3de8627d0f7efeb41a1a6e6a769",
+   "analysis/d1_ladder/lad_common.py": "e0d64e1e70bc0df60bd9f4befb6cdeebca3effcecc0eb57ab6b50f555ff62afe",
+   "gnn3/gnn3/channels.py": "2efc55d089cb4ec9ac60fea794c8e17c983ea3ae1de1fa1553191d10c9a49739",
+   "gnn3/gnn3/constants.py": "e0695828054e8566c860701687d4697ef7f4619b74329a90927ef30cb0a4c175"
+  },
+  "files": {
+   "/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-d1x/analysis/d1x/results/interior_manifest.csv.gz": "5e4c95d972feb71f4806734d2c109be569ad2551d95f6b3244d4c8b405e83c7d",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/work/S/d1x_manifest.csv": "844cdaf85245b988811f755a8eea2c914f8f05203cd9735908ddb79bf7d3d33b",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/work/S/d1x_tasks.csv": "9bf6930542f83a9e09d967a7785938e08ea1858f3aa6b4879bf3c185d75bc94c",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/work/S/n_heavy.tsv": "3ca5d7d8a57efba82d459e0e84c4c525604fe83fe4ff325a5fc797d8bd6d2990",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/work/S/pi_order.csv.gz": "4ef472276b2368a5feaa6a5d5a79bf3bb09124ba13819487842243a97d8cc530",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/work/S/plan.json": "5d59ea015ea064c8b4bf03da734b366aacc4f58eccd97f4b13756b0d3f3d1800",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/run/config_run.yaml": "d4f99e43dadec1a0a42f558ae93a37e0762250cc82bd9f78ba987417530fdc03",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/run/nurion/env.sh": "1d0df3e1fee0f766eb832711033032cf7946e5a59d79a8e6558ffa54625f7f77",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/run/nurion/worker.pbs": "7249481445374a8c12259ed47f8dd6614073048c9b09361e510a51a7622afb82",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/run/worker_pool.sh": "b43ed612535dff3a02aaf766ba60e60797fbdf9b70705447d1ed2eb256ff3f16",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/run/run_task.sh": "e31ed0d361466e2adde1bfd08a1da24d9fd0094b8091255fcf690855228ae694",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/run/run_env.sh": "76652d09a75e425e79ffb596750bec98384a9d8bcfc1e89199eff48fab20fce0",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/run/pack_job.sh": "7480ea96530018278e7b90ea359680c6d31efce28b089d2e3b86534a09d80620",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/run/d1x_verify_only.sh": "dad6450d24df89442e046fb4a74f610de23b71b872cf16858eb910b149bdd209",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/run/stereo_check.py": "5251fcb87421b68d0c4cc21280693c5db77ea4862f41862c5f0698e41af43685",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/run/aggregate_run.py": "4ab768ad2a219e910d9f5b77d98d320ef798980265f3f516339e6cbeacda5e60",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/run/verify_job.py": "9f36d6df18a515c62766c986ba72c54bb8d570715121f83ebe4a39b8cccfeda5",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/run/gates.py": "52dd01b2d4cea54d14f37c4cbfe7a04c2a73f93942303a69bc243ffd1e7970a9",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/run/method_lines.py": "967bb0fc431b252a72aa60059f057a7af5f54b87749dc4fe13570e89eb87d4e6",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/run/orca_parse.py": "0ecb089992854a8a2f4193eb8705783d015e1382c1ac0a55c2e451a672a9fd11",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/run/ledger.py": "3aa160e3d971058fe00f49ee7b3e11ed30647a4ac5edf48b9ba0e02c146642cb",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/run/fix1_checks.py": "7d1a78d2c744412e00bb327b1d9e237f51fe476df945cb20991f2bd5f02d370a",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/run/ubai/bin/qsub": "c704584c5472b59d3ce8839561489846d8e5236895d6ea0f58dd1a6804dc7d7e",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/run/ubai/bin/qstat": "6de8aff08542b3268bceeeca89feeeb6e971c845d621bdfbac9a7a7ec46c5a58",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/run/ubai/bin/lfs": "7e2ff65f40fbfab85f3e7666502d5b8b27832564e9f2ddea34f55f8583ff1a69",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/run/ubai/relay.conf": "210c4b18540d6507d6ab5a1e5d983e16b3667425037a74c302a76b4cfe579180",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/run/ubai/quota_base.txt": "4c35579c4fefddb3c1b8514c4d2cf1b9cbfebc77c09f7109bf1aae9bb7f529c3",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/run/tests/test_stereo_check.py": "c77ab4f2b2d541e3db9f4852cb6b0d8f1086dcbc875586ad78d6b28fe1f1f100",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1x/run/nurion/mpi_btl.txt": "23e3a6839d95e35629362e53205a6fd2a78894a2eacc7fab0b3ef33d4e5ef0f5",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1/home01/d1_env/EDA-ASM/D1_build/d1_autode_pilot/assemble.py": "2fee090545e0761eed1219078b83ac351e0fa0dc659c8680bb4adfe0242c8800",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1/home01/d1_env/EDA-ASM/D1_build/d1_autode_pilot/build_sp_inputs.py": "10bc8ab5f6ebf72dee999317fed377fab9b7bd2aed08933a1ed656961ef4fc98",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1/home01/d1_env/EDA-ASM/D1_build/d1_autode_pilot/make_reference.py": "512b0c02ddfa599e2dfc6f96e3ca3b95bf971b18d5a3c5217a3300dfc05a029c",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1/home01/d1_env/EDA-ASM/D1_build/d1_autode_pilot/orca_direct.py": "ac03d65fb56244117645f5227401ff639793cf1d2071c16a302fcf1ff0aa3721",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1/home01/d1_env/EDA-ASM/D1_build/d1_autode_pilot/pilot_common.py": "47717d9c366f3795a514f22c21592e1dad2322b85c9ca871b1d97e9d6ba5de20",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1/home01/d1_env/EDA-ASM/D1_build/d1_autode_pilot/refopt.py": "0ac56dd12cdbd6a4bafa8ff6ac81b25f575758e6c5fcfa9e24c7d62bc9953845",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1/home01/d1_env/EDA-ASM/D1_build/d1_autode_pilot/report.py": "3e05838fd070f72236705d2e42b2558bf3a2ecc1c20628d397ef9084fc66cbe0",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1/home01/d1_env/EDA-ASM/D1_build/d1_autode_pilot/run_ts.py": "c53c3aa9e68650325c3b2864b8697fc342b31fcd367b6f3edc45273d3079ca8c",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1/home01/d1_env/EDA-ASM/D1_build/d1_autode_pilot/s0_check_smoke.py": "1a6e71aac7be1000364c0b87f33ba77432cd20ea07fec4d0444ad00bf8895dd1",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1/home01/d1_env/EDA-ASM/D1_build/d1_autode_pilot/sample_pilot.py": "9c9e85fb3c13bf147dfcbd7e1647406b2eeee0d490c6c94e60bd4581ca7ea3d5",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1/home01/d1_env/EDA-ASM/D1_build/d1_autode_pilot/stereo_utils.py": "39f3547d542d12a44f46082bce42961704f19822a95bea2974dd9751749fcae3",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1/home01/d1_env/EDA-ASM/analysis/espley_xtb_repro/fragmenter.py": "e29c24d1c93f7b6f3d45170057a021e6eb1fbc96e0050ffab331815aae02f511",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1/home01/d1_env/EDA-ASM/analysis/b3lyp_full/build_strategy/graph/fragmenter.py": "e29c24d1c93f7b6f3d45170057a021e6eb1fbc96e0050ffab331815aae02f511",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1/home01/d1_env/EDA-ASM/label_true/scripts/_common.py": "0c78ea7dc529466c97d80581d850de0c8abfe297c8f52d9e0b924a0db125d84a",
+   "/gpfs/tmp_cpu2/yeseo1ee/d1/home01/d1_env/EDA-ASM/label_true/scripts/stage3_parse.py": "413bd2a77ac0c6629ebefa721e1701f1d8d6d08ccc6fa1045cc65fcadebca954"
+  }
+ }
+}
