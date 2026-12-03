@@ -1,6 +1,6 @@
 # ESPF 실행 보고 — Espley-type baseline을 계열 안 모든 짝으로 다시 학습하고 B0와 비교
 
-- 지시서 `docs/specs/ESPF.md` · 브랜치 `espf` · 결과 commit `fc043a73`
+- 지시서 `docs/specs/ESPF.md` · 브랜치 `espf` · 결과 commit `5caba416` · push한 HEAD `5caba416`
 - scratch `/gpfs/tmp_cpu2/yeseo1ee/espf` (unit, R, C_fam_espf), 결과 `analysis/espf/results/`, manifest `results/espf.json`, 사전 등록 `results/PREREG_ESPF.md`
 - 질문: (1) 같은 학습 짝(계열 안 모든 짝)으로 학습해도 B0가 Espley-type보다 낮은가 → 주 비교 ESPF 대 B0 (P_H, T_fam). (2) 모든 짝 학습의 이득이 모델 종류와 무관한가 → 2×2 {B0, REF, ESPF, ESPB-REF}. 기준 모델은 B0(abl3). GNN3R2는 어떤 표에도 없다.
 
@@ -37,6 +37,9 @@
 
 - **주 비교 8개 모두 "B0 lower"**: 같은 학습 짝을 줘도 B0가 낮다 → B0의 우위는 학습 짝 차이 때문이 아니다.
 - **Δ_ESP < 0 (CI가 0 미만)**: T_fam/strain, T_fam/inter, T_fam/solv, T_fam/barrier — 모든 짝 학습의 이득이 Espley-type에도 있다.
+- (설명용) **Δ_ESP > 0 (CI가 0 초과)**: P_H/strain, P_H/solv — 이 집합·타깃에서는 모든 짝 학습이 Espley-type의 MAE를 오히려 높였다.
+- (설명용) **Δ_GNN < 0 (CI가 0 미만)**: T_fam/strain, T_fam/inter, T_fam/solv, T_fam/barrier — 모든 짝 학습이 GNN의 MAE를 낮췄다.
+- (설명용) **Δ_GNN > 0 (CI가 0 초과)**: P_H/strain — 모든 짝 학습이 GNN의 MAE를 높였다.
 - **상호작용 CI가 0을 포함**: P_H/inter, P_H/barrier, T_fam/inter — 이득의 크기가 두 모델에서 다르다고 말할 수 없다.
 - **상호작용 CI가 0을 벗어남**: P_H/strain, P_H/solv, T_fam/strain, T_fam/solv, T_fam/barrier — 이득의 크기가 두 모델에서 다르다(부호: 양수면 Espley 쪽 이득이 작다).
 
@@ -372,7 +375,6 @@
 | DEC-23 | 사전 등록 전 코드 검토(2026-12-02, 검토자 6 + 결함마다 반박자 1; 결함 12건 중 5건 확정)와 compile/import 검사(job 1108826, 세 인터프리터 모두 통과)에서 확인된 결함 | 고쳤다: (R-1, high) `ef_train`·`ref_tfam`의 bare `import prereg`가 ESPB의 `analysis/espb/prereg.py`를 불렀다 — `ef_common.path_setup()`과 `eb_train`의 `sys.path.insert(0, HERE)`가 `analysis/espb`를 이 폴더 앞에 둔다 — → `ef_common.espf_module(name)`이 `analysis/espf/<name>.py`를 경로로 import하고 폴더가 다르면 STOP; `ef_train.cmd_run`·`ref_tfam.cmd_run`·`report.py`가 쓰고 gate 통과 시 `prereg.__file__`을 로그에 찍는다(원본 `eb_train.py`의 `import prereg` 줄이 바뀌므로 2-3절 밖 수정으로 기록); (R-2, low) unit json에 칸별 × inner fold별 V_fam MAE 표(spec 6/T-8) 없음 → `grid_fold_mae` 추가; (R-3) `report.py`가 R-2에서 멈춘 `R_report.json`(gate R-2만 있음)에서 KeyError → gate별로 있을 때만 행을 쓴다; (R-4) fig1 후보 이름 글자색이 Espley 파랑 → 회색(spec 9 "글자는 검정·회색"); (R-5) `prereg.registered_files`에 `results/P_report.json` 누락(spec 4 "P 산출물") → 추가; (R-6) `compare.py`의 P_H 부분집합에 (pos p)와 para가 같은 행으로 두 번 → para 항목 제거(p = para); 검토 전 내가 찾은 것: `eb_common`에 없는 `BOOT_N`·`BOOT_SEED`를 S0 2-2가 참조(AttributeError) → `BOOT_SEED = eb_common.SEED` 비교로, `prep.py` P-5의 행별 `.loc` 루프(44만 행) → 벡터화. 반박 단계가 기각한 것(그대로 둠): array 원소 하나의 TIMEOUT/exit 3이 afterok 사슬을 끊는다(멱등 재제출로 복구, CLAUDE.md 방식), 제출 전 commit 검사 없음(gate가 exit 3으로 막음), COPIES에 job 스크립트 사본 누락(지시서 2-2 표는 env.sh·py.slurm만), compile_check 로그 폴더 선행 조건(문서화됨) |
 | DEC-24 | 학습 전 사슬(job 1108930, 2026-12-02 12:11–12:25) 결과: S0·P·smoke A(8 unit)·smoke R(R-1 0.0e+00, 복제 0.0e+00, R-3 0.0e+00)·사전 등록(20개 파일)·가짜 dry run(collect, compare E-0 1.1e-16, figures, report) 모두 통과. 가짜 그림 검수에서 레이아웃 문제 3개 | 고쳤다(figures.py·report.py는 등록 파일이 아님): slide_fig2가 7.0 × 2.8 in에서 x 눈금 "Reference pairs / All within-family pairs"와 y 라벨·Δ 주석이 겹침 → 발표용은 `compact` 모드(눈금 "Ref. pairs / All pairs", Δ 주석 CI 없이, y 라벨 "P_H MAE (kcal/mol)", 범례 글자 1 pt 작게); slide_fig1의 "Holm p" 주석이 이웃 타깃과 닿음 → 발표용 주석 글자 6.5 pt; fig4의 E-A 순위 숫자가 E-B 점과 겹침 → E-A는 점 왼쪽, E-B는 오른쪽; 보고서 후보 표는 ESPF 후보를 먼저. 재렌더(job 1108995) 검수 뒤 한 번 더: slide_fig2의 두 행 y 라벨이 세로로 겹침 → 두 줄("P_H MAE / (kcal/mol)"), fig4 왼쪽 순위 숫자가 축에 닿음 → x 범위 −0.8부터 |
 | DEC-25 | 2026-12-02 14시대: 첫 제출(task당 48코어 = cpu1 노드 한 대, 메모리 160–400G, 18칸)이 1시간 넘게 모두 대기. cpu1·cpu2 코어 100 % 할당, 다른 사용자 대기 83개; cpu1 노드 4대에는 12-06까지 도는 6코어 job이 있어 통째로 비지 않음. 사용자 지시: "48코어 말고 24개 이하로, 24개도 높다면 더 낮춰" | 대기 중이던 9개 job(1108986–1108994, 실행 중 없음 확인)을 취소하고 `jobs/submit.sh`를 새 구성으로 다시 제출(19칸): SVR 7 × 12코어 n_jobs 12 180G, NN 4 × 10코어 unit 병렬 5 48G, KRR 2 × 12코어 n_jobs 12 120G, R + Ridge/S-1 한 job 2코어 순차 32G, S-2 2 × 4코어 병렬 2 80G(afterok KRR·SVR), merge+collect 4코어 64G, compare 4코어 64G, figures+report 2코어 32G → job 1109209–1109216; 이어서 NN array에 `scontrol update Nice=3`(우선순위가 제출 순서이고 동시 실행 한도 10이라, 그대로면 SVR 7 + NN 3이 슬롯을 차지해 S-2의 선행 조건인 KRR과 짧은 R/Ridge가 밀린다; NN은 SVR보다 먼저 끝나므로 KRR·rr 뒤로, 다른 사용자보다는 여전히 앞) |
-| DEC-26 | 2026-12-03 01:50: SVR unit 실제 시간 4.1–9.3 h(추정 4 h보다 김); task 3은 10.3 h째 첫 unit(strain f3) 계산 중이라 3 unit을 다 하면 가장 늦게 끝난다. 동시 실행 슬롯 3개가 빔(NN·KRR·rr 끝남) | (a) `ef_train.py run u 20`(SVR 20 unit 목록의 u번째 하나)로 helper 2개: u = 17(barrier f2, task 3의 셋째) job 1110717, u = 14(solv f4, task 0의 셋째) job 1110718; 12코어 180G |
 
 | gate | 값 | 판정 |
 |---|---|---|
