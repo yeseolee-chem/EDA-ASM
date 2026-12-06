@@ -7,7 +7,8 @@ Pair sets
     all        every within-family test pair of the folds found in DIR (the bar chart of the slides)
     reference  the subset that was a pair of the earlier reference-pair data set (b = H / Ph / anchor; the scatter plots)
     P_main     the H-reference pairs of the main evaluation set (data/reference_pairs.csv, in_P_main)
-MAE and r do not depend on the direction of a pair, so the reference subset needs no sign change.
+The reference and P_main sets are turned to the direction of reference_pairs.csv (a = substituted, b = reference) before
+scoring, as in analysis/abl3; this changes r but not the MAE. The all set stays in the i < j direction.
 """
 from __future__ import annotations
 
@@ -46,12 +47,16 @@ def pair_sets(cv: Path, reference_pairs: Path) -> dict:
     reference = pd.read_csv(reference_pairs)
     reference = pd.DataFrame(dict(i_rxn=np.minimum(reference.a_rxn, reference.b_rxn),
                                   j_rxn=np.maximum(reference.a_rxn, reference.b_rxn),
+                                  sign=np.where(reference.a_rxn < reference.b_rxn, 1.0, -1.0),
                                   in_P_main=reference.in_P_main.astype(bool)))
-    reference = reference.groupby(["i_rxn", "j_rxn"], as_index=False).in_P_main.max()
+    reference = reference.groupby(["i_rxn", "j_rxn"], as_index=False).agg(sign=("sign", "first"),
+                                                                           in_P_main=("in_P_main", "max"))
     merged = every.merge(reference, on=["i_rxn", "j_rxn"], how="left")
-    is_reference = merged.in_P_main.notna().to_numpy()
-    return {"all": merged, "reference": merged[is_reference],
-            "P_main": merged[is_reference & merged.in_P_main.fillna(False).astype(bool).to_numpy()]}
+    turned = merged[merged.sign.notna().to_numpy()].copy()
+    for target in K.TARGETS:
+        turned[f"y_{target}"] *= turned.sign
+        turned[f"yhat_{target}"] *= turned.sign
+    return {"all": merged, "reference": turned, "P_main": turned[turned.in_P_main.astype(bool).to_numpy()]}
 
 
 def main() -> int:
