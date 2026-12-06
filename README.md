@@ -54,8 +54,3 @@ docs/specs/      실험별 지시서
 src/eda_asm/, scripts/   초기 공용 코드와 유틸리티 (레거시)
 ```
 
-## 실행 환경
-
-- 모든 계산은 `sbatch`로 compute node에서 돈다 (`CLAUDE.md`의 HPC 규칙). 학습 환경은 `env_d1fu2`
-  (python 3.11, torch 2.2.1 + CUDA 11.8); 명령은 `pairgnn/README.md`.
-- 큰 중간 산출물(`/gpfs/tmp_cpu2/yeseo1ee/...`)은 commit하지 않는다.
