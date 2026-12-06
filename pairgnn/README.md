@@ -117,10 +117,3 @@ sbatch -p cpu1,cpu2 -J pg_pred pairgnn/jobs/run.slurm pairgnn/scripts/predict.py
 fold별로 고른 칸과 epoch: f0 6×64 (63), f1 6×64 (165), f2 6×64 (77), f3 4×128 (84), f4 6×128 (96). 같은 표를
 `scripts/evaluate.py`가 이 코드의 CV 출력에서 만든다.
 
-## 이전 코드와의 관계
-
-- `gnn3/`: 이전 모델(GNN3R2: 기준 짝으로 학습, 출력 4개 + 항등 벌점)의 패키지. `analysis/gnn3r2`, `imp3`, `abl3`,
-  `espb`, `espf`가 import하므로 그대로 둔다.
-- `analysis/abl3/`: B0와 ablation arm 11개의 코드·결과. 이 패키지는 그 B0에서 순서 뒤집기만 뺀 것이다.
-  `data/`의 표는 `scripts/build_tables.py`가 `analysis/gnn3r2`, `analysis/espb`, `analysis/g2r`의 결과 파일에서 만들고,
-  fold별 짝 집합이 abl3의 pool 표와 같음을 확인했다.
