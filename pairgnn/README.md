@@ -85,25 +85,6 @@ xTB 계산의 결과물이다: `Z`, `bin`(β_u 6개), `num`(ζ_u 14개), `pos`(R
 | core 단위 5-fold, grid L × W ∈ {4, 6} × {64, 128}, seed 20261019 + {0, …, 4}, 예측 = 5개 평균 | `training.run_fold`, `scripts/train_cv.py` |
 
 
-## 실행 (모두 sbatch, 저장소 루트에서)
-
-```bash
-# 코드 점검: 컴파일, data/ 표 재생성 확인, 단위 테스트, 작은 학습 (CPU, 몇 분)
-sbatch -p cpu1,cpu2 pairgnn/jobs/check.slurm
-# CV: fold 하나에 GPU 한 장, 2–4 시간 (RTX 3090 기준). 48 h에 걸리면 같은 명령을 다시 내면 이어서 한다
-sbatch -p gpu1 --gres=gpu:1 --array=0-4 -J pg_cv pairgnn/jobs/run.slurm pairgnn/scripts/train_cv.py --array
-# 점수 (CPU)
-sbatch -p cpu1,cpu2 -J pg_eval pairgnn/jobs/run.slurm pairgnn/scripts/evaluate.py
-# 최종 네트워크 5개 (GPU)
-sbatch -p gpu1 --gres=gpu:1 -J pg_final pairgnn/jobs/run.slurm pairgnn/scripts/train_final.py
-# 새 짝 예측 (pairs.csv: pair_id, i_rxn, j_rxn; 두 반응 모두 토큰 파일이 있어야 한다)
-sbatch -p cpu1,cpu2 -J pg_pred pairgnn/jobs/run.slurm pairgnn/scripts/predict.py \
-    --models '/gpfs/tmp_cpu2/yeseo1ee/pairgnn/final/final_seed*.pt' --pairs pairs.csv --out predictions.csv
-```
-
-출력은 `$PAIRGNN_SCRATCH`(기본 `/gpfs/tmp_cpu2/yeseo1ee/pairgnn`)의 `cv/`, `final/`에 쓴다. fold k의 CV는
-`fold<k>.json`(고른 칸과 epoch, 튜닝 곡선), `fold<k>.parquet`(test 짝 예측: `i_rxn, j_rxn, core, fold, y_*, yhat_*, sd_*`),
-`fold<k>_seed<m>.pt`(네트워크 5개)를 남긴다. 환경은 `env_d1fu2`(python 3.11, torch 2.2.1 + CUDA 11.8).
 
 ## 결과 (발표의 수치: `analysis/abl3`의 B0 unit, core 5-fold CV, kcal/mol)
 
