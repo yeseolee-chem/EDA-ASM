@@ -12,10 +12,10 @@
 pairgnn/
   pairgnn/
     constants.py     발표 기호 이름으로 적은 상수 (원자 29칸, 전역 182칸, grid, lr, batch, seed, …)
-    channels.py      ε_i (DFT 9항) → e_i (3채널): 행렬 M                                     slide 20
-    data.py          토큰 파일 → X_i, T_i, D_i, g_i / 계열·core·fold / 짝 P / 표준화 N      slides 7, 10–15, 22
-    model.py         Init_θ, MP_θ^(ℓ), Read_θ, Π_θ, R                                        slides 16–19
-    training.py      손실 L, fit 한 번, fold 하나의 CV, 최종 네트워크                        slides 21–22
+    channels.py      ε_i (DFT 9항) → e_i (3채널): 행렬 M                                     
+    data.py          토큰 파일 → X_i, T_i, D_i, g_i / 계열·core·fold / 짝 P / 표준화 N      
+    model.py         Init_θ, MP_θ^(ℓ), Read_θ, Π_θ, R                                        
+    training.py      손실 L, fit 한 번, fold 하나의 CV, 최종 네트워크                        
   scripts/
     build_tables.py  data/ 의 표를 이전 실험 파일에서 만든다 (한 번 실행, 재현용)
     train_cv.py      fold k의 CV: grid 탐색 → seed 5개 → test 짝 예측
@@ -37,7 +37,7 @@ pairgnn/
 | `cores.csv` | core 50개: `fold`, 반응 수, `val_f0 … val_f4`(fold k를 학습할 때 inner 검증 core인지) |
 | `reference_pairs.csv` | 이전 데이터셋의 기준 짝(H·Ph·anchor) 8,344개와 `in_P_main`. 평가 부분집합에만 쓴다. 학습에는 쓰지 않는다 |
 | `tokens.csv` | 토큰 파일 8,594개의 원자 수와 sha256 |
-| `global_features.csv` | 전역 특징 182개의 이름 (E73, B1–B6 순서) |
+| `global_features.csv` | 전역 특징 182개의 이름 |
 
 토큰 파일 `<rxn_id>.npz`(기본 위치 `/gpfs/tmp_cpu2/yeseo1ee/g2r/lf/fu2_lf/tokens`, 환경 변수 `PAIRGNN_TOKENS`)는
 xTB 계산의 결과물이다: `Z`, `bin`(β_u 6개), `num`(ζ_u 14개), `pos`(R‡), `edges`·`etype`(공유 1 / 형성 2), `glob`(g_i
