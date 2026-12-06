@@ -78,54 +78,57 @@ EDA (Energy Decomposition Analysis) + ASM (Activation Strain Model)
 proxy prediction of 8-channel decomposed activation energies (d1, d2 + 6 EDA
 channels: elst / pauli / oi / disp / cpcm / cds).
 
-**Current status (2026-09-28):** B3LYP-D3(BJ)/def2-TZVP **SMD(water)**
-EDA labels on the Coley 5269 dipolar-cycloaddition dataset are the only
-authoritative labeling. 5,265 / 5,269 reactions built under the graph
-fragmentation rule. All 5,265 EDA runs were redone in 2026-09 with the
-`SMD(water)` keyword so ORCA's EDA fragment SCFs carry SMD-CDS (the old
-`CPCM(water)` + `%cpcm smd` block did not reach them), and the labels are
-assembled by **method ①** (d1/d2/eint_spe from the standalone
-`frag*_dist.out`; `bsse_shift_kcal` = eint_spe − e_bond as its own column).
-Repo-root `labels_all.json`: 5,265 records = 5,260 ok + 5 excluded
-(3090/3766/4252 foreign bond; 3400/5783 `no_forming_bond_ts`: both forming
-bonds >= 3.3 A at the TS, while every accepted rxn has its shorter forming bond
-<= 3.18 A). Pipeline, audit and gates:
-`label_true/SMD_RELABEL.md`, rebuild with `label_true/scripts/smd_final_pipeline.sh`.
-Downstream ML: `analysis/espley_xtb_repro/results_rev5/SUMMARY.md` (rev 5, 2026-10-01: GFN2-xTB/ALPB
-geometries (G1) + extended xTB/geometry feature blocks; EXT_SEL = ESPLEY73 + B1 + B4, lockbox-evaluated; Espley
-comparison figures in results_rev5/figures/). rev 4 (G1 baseline): results_rev4/. The DFT-geometry (G0) arm was
-discarded on 2026-09-30 (git ≤ 740ba89); rev 1-3 result files deleted (git ≤ 1ada37aa).
-All prior experiments (789-rxn ADF, 3,504-rxn Bath-1480 tt cohort,
-spec14/15 validations, m1/m2/m3 delta learners) have been deleted — they
-turned out to be incorrect or scope-limited and would cause confusion with
-the current labels.
+**Current status (2026-12-06):** the model of the 2026-12-04 progress report
+lives in **`pairgnn/`** (branch `main`): a pair GNN that predicts
+y_ij = e_i − e_j (strain, inter, solv; barrier = their sum) for two reactions
+of one family from GFN2-xTB inputs only. Data set **D1** (our own design:
+5 dipoles × 9 dipolarophile skeletons × 20 substituents × 4 attachments →
+10,306 TS, 9,266 DFT-labelled, 8,594 used by the model, 182 families,
+277,374 pairs). Labels: B3LYP-D3(BJ)/def2-TZVP SMD(water) EDA-NOCV + fragment
+distortion, nine terms (d1, d2, elst, pauli, oi, disp, ghost, cpcm, cds),
+sum = barrier within 0.1 kcal/mol. The per-reaction labels, families, cores
+and folds of the 8,594 reactions are committed in `pairgnn/data/`; the full
+D1 label files and geometries are on branch `d1-dataset`
+(`D1_build/dataset/`); the xTB token files are on the cluster
+(`/gpfs/tmp_cpu2/yeseo1ee/g2r/lf/fu2_lf/tokens`, made by `analysis/deploy/`).
+Reference numbers (core 5-fold CV, all within-family test pairs, MAE
+kcal/mol): strain 0.954, inter 0.862, solv 0.701, barrier 0.921
+(`analysis/abl3/results/RUN_REPORT_ABL3.md`, arm B0; `pairgnn` = B0 without
+the order-flip augmentation, which ablation NOFLIP showed to be unnecessary).
+`gnn3/` is the previous model (GNN3R2: reference pairs, 4 outputs) and stays
+because the recorded experiments under `analysis/` import it.
+The Coley 5269 labels (`labels_all.json`, `label_true/`,
+`analysis/b3lyp_full`, `analysis/espley_xtb_repro`) belong to the earlier
+phase of the project and are kept as a record.
 
 Folder/distribution name: `eda-asm-prediction` (hyphenated).
-Python import name: `eda_asm`.
+Python import name: `eda_asm` (legacy package in `src/`); the current model
+imports as `pairgnn` (`pairgnn/pairgnn`).
 
 ## Repository layout
 
 ```
-label_true/              label build + 2026-09 SMD(water) relabel → labels_all.json
-                         (SMD_RELABEL.md, scripts/smd_*, scripts/stage3_parse.py)
-analysis/
-  b3lyp_full/            spec16rev — original label pipeline design
-                         (5265/5269 built, 6-channel EDA-NOCV + strain)
-  espley_xtb_repro/      Espley 2024 protocol, GFN2-xTB features on xTB geometries (results_rev5, results_rev4)
-  otfm_train/            OTFM training pipeline (labels consumer)
-  otfm_guess/            spec18 — GUESS-mode OTFM (xTB path)
-src/eda_asm/             shared Python package
-  datasets/              dataset loaders (dipolar, qmrxn20)
-  asr_v1/                model / backbone / training utilities
-  adf/                   ADF input builder + parser (legacy, reusable)
-scripts/                 utility scripts (fragment tools, ORCA input
-                         builders, etc.)
-backbone_ft/             MACE-OFF23 fine-tune experiment (gitignored)
-docs/                    documentation
+pairgnn/                 current model: pairgnn/{constants,channels,data,model,training}.py,
+                         scripts/ (build_tables, train_cv, train_final, evaluate, predict),
+                         tests/, jobs/ (run.slurm, check.slurm), data/ (reactions, families,
+                         cores, reference_pairs, tokens, global_features .csv), README.md (Korean)
+gnn3/                    previous model GNN3R2 (kept: imported by analysis/*)
+analysis/                experiment records; each has a spec in docs/specs/<NAME>.md and results/
+  d1_g2, g2r, d1_g3, geo*, deploy    D1 TS generation (autodE), rerun, geometry refiners,
+                                     label-free input pipeline (finalize_lf, feat_lf, tokens_lf)
+  d1_ladder, d1_hf                   label ladder (DFT / xTB geometries), HF rerun
+  d1_pair, ch3, ch3m, abs3           early pair-difference models, 3-channel switch, single-reaction models
+  gnn3r2, imp3, abl3                 GNN3R2 data set + CV, improvement arms, B0 + 11 ablations
+  espb, espf                         Espley-type baselines (reference pairs / all pairs)
+  b3lyp_full, espley_xtb_repro,      Coley 5269 phase (label pipeline, Espley reproduction, OTFM)
+  otfm_train
+label_true/              Coley 5269 SMD(water) relabel → labels_all.json (earlier phase)
+docs/specs/              one spec per experiment
+src/eda_asm/, scripts/   legacy shared code and utilities
 CLAUDE.md                this file
 ```
 
-## Label pipeline design (spec16rev b3lyp_full)
+## Label pipeline design of the Coley 5269 phase (spec16rev b3lyp_full, earlier phase)
 
 > The SMD(water) relabel (2026-09, `label_true/SMD_RELABEL.md`) supersedes the
 > solvation line below: EDA runs now use the `SMD(water)` keyword in the header
@@ -166,20 +169,17 @@ future re-analysis without SCF re-run.
 Idempotency: each SPE is skipped if its `.out` already contains
 `ORCA TERMINATED NORMALLY`. Safe to resubmit at any time.
 
-## Datasets — where the geometries come from
+## Datasets
 
-Raw data under `/gpfs/tmp_cpu2/yeseo1ee/eda_asm_raw/` (regenerable,
-gitignored).
-
-| family | count | source | archive |
-|---|---|---|---|
-| **dipolar (current label target)** | **5269** | Stuyver / Jorner / Coley 2023 | figshare 21707888 v5 |
-| qmrxn20_e2 | 200 | von Rudorff 2020 | materialscloud 2020.55 |
-| qmrxn20_sn2 | 196 | von Rudorff 2020 | (same) |
-| rgd1 | (available) | Zhao & Savoie 2023 | figshare 21066901 v6 |
-
-Only the **dipolar 5269** dataset is currently being labeled
-(spec16rev). Others are available raw for future labeling.
+- **D1 (current):** our own 1,3-dipolar cycloaddition set (see "Current
+  status"). TS geometries and labels were built in `D1_build/` (branches
+  `d1-build`, `d1-dataset`); the model inputs come from the xTB pipeline in
+  `analysis/deploy/` on top of the autodE TS search of `analysis/d1_g2` /
+  `analysis/g2r`.
+- **Coley 5269 (earlier phase):** Stuyver / Jorner / Coley 2023 (figshare
+  21707888 v5), labelled in `label_true/`; raw data under
+  `/gpfs/tmp_cpu2/yeseo1ee/eda_asm_raw/` (regenerable, gitignored). The
+  qmrxn20 and rgd1 sets were downloaded raw but never labelled.
 
 ## Environment
 
