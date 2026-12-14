@@ -86,3 +86,287 @@ timing.tsv, 표시 파일 mtime, /home01/e1977a01/.bash_history, 세션 기록. 
   사유: autodE exception: CouldNotGetProperty: 
   노드: cpu0088
   조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T08:29:54+0900 T08256 ts
+  사유: autodE exception: CouldNotGetProperty: 
+  노드: node5242
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T08:29:54+0900 T01354 ts
+  사유: autodE exception: CouldNotGetProperty: 
+  노드: node5242
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T08:38:50+0900 T11156 ts
+  사유: autodE exception: CouldNotGetProperty: Could not find Hessian file
+  노드: node6244
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T09:27:12+0900 T01644 ts
+  사유: autodE exception: CouldNotGetProperty: Could not get energy
+  노드: node1214
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T09:34:16+0900 T10602 ts
+  사유: autodE exception: CouldNotGetProperty: 
+  노드: node4942
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T10:01:11+0900 T11184 ts
+  사유: autodE exception: CouldNotGetProperty: 
+  노드: node1172
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T10:03:28+0900 T11176 ts
+  사유: autodE exception: CouldNotGetProperty: 
+  노드: node5244
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T10:06:44+0900 T10950 ts
+  사유: autodE exception: CouldNotGetProperty: Could not get energy
+  노드: node1317
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T10:42:06+0900 T08463 ts
+  사유: autodE exception: CouldNotGetProperty: Could not find Hessian file
+  노드: node7301
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T10:52:05+0900 T07453 ts
+  사유: autodE exception: CouldNotGetProperty: 
+  노드: cpu0078
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T12:03:40+0900 T05223 ts
+  사유: autodE exception: CouldNotGetProperty: 
+  노드: node7301
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T12:29:37+0900 T10267 ts
+  사유: autodE exception: CouldNotGetProperty: 
+  노드: node0645
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T12:40:33+0900 T05758 ts
+  사유: autodE exception: CouldNotGetProperty: Could not get energy
+  노드: node8025
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T13:36:07+0900 T02680 ts
+  사유: autodE exception: CouldNotGetProperty: 
+  노드: node3816
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T13:44:22+0900 T02672 ts
+  사유: autodE exception: CouldNotGetProperty: Could not get energy
+  노드: node3806
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T13:48:00+0900 T07975 ts
+  사유: autodE exception: CouldNotGetProperty: 
+  노드: node0669
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T13:48:00+0900 T09235 ts
+  사유: autodE exception: CouldNotGetProperty: 
+  노드: node0669
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T15:24:05+0900 T00064 ts
+  사유: autodE exception: CouldNotGetProperty: Could not get energy
+  노드: node5227
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T15:45:23+0900 T00835 ts
+  사유: autodE exception: CouldNotGetProperty: Could not get energy
+  노드: node7197
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T15:51:16+0900 T01370 sp
+  사유: ORCA did not terminate normally: eda eda_frag2
+  노드: node1221
+  조치: §9.3 1회 재실행 (비정상 출력만 다시)
+2026-10-06T18:41:12+0900 T01985 ts
+  사유: autodE exception: CouldNotGetProperty: Could not find Hessian file
+  노드: node0093
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T18:49:00+0900 T02441 ts
+  사유: autodE exception: CouldNotGetProperty: Could not get energy
+  노드: node5924
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T18:53:12+0900 T09919 ts
+  사유: autodE exception: CouldNotGetProperty: 
+  노드: node3916
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T21:26:34+0900 T09913 ts
+  사유: autodE exception: CouldNotGetProperty: 
+  노드: node1303
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T22:19:33+0900 T04350 ts
+  사유: autodE exception: CouldNotGetProperty: 
+  노드: cpu0113
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-06T23:28:42+0900 T00283 sp
+  사유: ORCA did not terminate normally: eda eda_frag2
+  노드: node5363
+  조치: §9.3 1회 재실행 (비정상 출력만 다시)
+2026-10-06T23:54:21+0900 T06535 ts
+  사유: autodE exception: CouldNotGetProperty: Could not find Hessian file
+  노드: node5928
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-07T00:55:41+0900 T04379 ts
+  사유: autodE exception: CouldNotGetProperty: Could not find Hessian file
+  노드: node5497
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-07T01:02:42+0900 T10515 sp
+  사유: ORCA did not terminate normally: eda eda_frag1
+  노드: node6401
+  조치: §9.3 1회 재실행 (비정상 출력만 다시)
+2026-10-07T01:21:57+0900 T04843 ts
+  사유: autodE exception: CouldNotGetProperty: Could not find Hessian file
+  노드: node1302
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-07T02:04:17+0900 T00716 ts
+  사유: autodE exception: CouldNotGetProperty: Could not find Hessian file
+  노드: node4875
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-07T04:22:13+0900 T03723 ts
+  사유: autodE exception: CouldNotGetProperty: Could not find Hessian file
+  노드: node6336
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-07T04:26:13+0900 T04584 ts
+  사유: autodE exception: CouldNotGetProperty: Could not get energy
+  노드: node3914
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-07T04:33:20+0900 T07623 ts
+  사유: autodE exception: CouldNotGetProperty: 
+  노드: node0175
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-07T06:08:28+0900 T09804 ts
+  사유: autodE exception: CouldNotGetProperty: Could not get energy
+  노드: node4771
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-07T06:59:38+0900 T00239 sp
+  사유: ORCA did not terminate normally: eda eda_frag1
+  노드: node6242
+  조치: §9.3 1회 재실행 (비정상 출력만 다시)
+2026-10-07T07:06:38+0900 T00196 ts
+  사유: autodE exception: CouldNotGetProperty: Could not find Hessian file
+  노드: node3803
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-07T07:09:27+0900 T05792 ts
+  사유: autodE exception: CouldNotGetProperty: 
+  노드: node8039
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-07T07:16:13+0900 T11377 sp
+  사유: ORCA did not terminate normally: eda eda_frag1
+  노드: node0606
+  조치: §9.3 1회 재실행 (비정상 출력만 다시)
+2026-10-07T08:19:46+0900 T09445 ts
+  사유: autodE exception: CouldNotGetProperty: Could not get energy
+  노드: node0613
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-07T08:29:03+0900 T01829 sp
+  사유: ORCA did not terminate normally: eda eda_frag1
+  노드: node7272
+  조치: §9.3 1회 재실행 (비정상 출력만 다시)
+2026-10-07T09:30:03+0900 T02491 ts
+  사유: autodE exception: CouldNotGetProperty: Could not find Hessian file
+  노드: node7196
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-07T09:47:39+0900 T08342 ts
+  사유: autodE exception: CouldNotGetProperty: Could not get energy
+  노드: node0423
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-07T10:36:13+0900 T00895 ts
+  사유: autodE exception: CouldNotGetProperty: 
+2026-10-07T10:36:13+0900 T02577 ts
+  노드: node1223
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+  사유: autodE exception: CouldNotGetProperty: Could not find Hessian file
+  노드: node1223
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-07T10:45:53+0900 T03785 ts
+  사유: autodE exception: CouldNotGetProperty: Could not find Hessian file
+  노드: node5998
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-07T12:49:57+0900 T07231 sp
+  사유: ORCA did not terminate normally: eda
+  노드: cpu0107
+  조치: §9.3 1회 재실행 (비정상 출력만 다시)
+2026-10-07T13:36:48+0900 T09260 ts
+  사유: autodE exception: CouldNotGetProperty: Could not find Hessian file
+  노드: node5006
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-07T15:27:42+0900 T07544 sp
+  사유: ORCA did not terminate normally: eda
+  노드: node4998
+  조치: §9.3 1회 재실행 (비정상 출력만 다시)
+2026-10-07T16:22:06+0900 T10219 sp
+  사유: ORCA did not terminate normally: eda
+  노드: cpu0088
+  조치: §9.3 1회 재실행 (비정상 출력만 다시)
+2026-10-07T16:37:09+0900 T08019 ts
+  사유: autodE exception: CouldNotGetProperty: 
+  노드: cpu0113
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-07T16:54:06+0900 T08373 ts
+  사유: autodE exception: CouldNotGetProperty: Could not get energy
+  노드: node5402
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-07T17:51:33+0900 T08906 ts
+  사유: autodE exception: CouldNotGetProperty: Could not find Hessian file
+  노드: node3587
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-07T19:10:28+0900 T07389 ts
+  사유: autodE exception: CouldNotGetProperty: Could not find Hessian file
+  노드: node7295
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-08T00:48:38+0900 T02662 ts
+  사유: autodE exception: CouldNotGetProperty: Could not get energy
+  노드: node0424
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-08T02:41:30+0900 T02758 ts
+  사유: autodE exception: CouldNotGetProperty: Could not get energy
+  노드: node7197
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-08T03:29:34+0900 T08321 ts
+  사유: autodE exception: CouldNotGetProperty: Could not get energy
+  노드: node7236
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-08T05:49:20+0900 T08019 sp
+  사유: ORCA did not terminate normally: eda
+  노드: cpu0113
+  조치: §9.3 1회 재실행 (비정상 출력만 다시)
+2026-10-08T08:34:54+0900 T10088 ts
+  사유: autodE exception: CouldNotGetProperty: Could not get energy
+  노드: node0733
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-08T09:05:27+0900 T05585 ts
+  사유: autodE exception: CouldNotGetProperty: Could not get energy
+  노드: node2427
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-08T16:13:14+0900 T09652 ts
+  사유: autodE exception: CouldNotGetProperty: Could not find Hessian file
+  노드: node0320
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-09T06:01:15+0900 T05430 ts
+  사유: autodE exception: CouldNotGetProperty: Could not get energy
+  노드: node1311
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-09T06:15:39+0900 T11033 ts
+  사유: autodE exception: CouldNotGetProperty: Could not get energy
+  노드: node0318
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-09T13:41:38+0900 T05721 ts
+  사유: autodE exception: CouldNotGetProperty: Could not get energy
+  노드: node1012
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-09T19:54:59+0900 T11496 ts
+  사유: autodE exception: CouldNotGetProperty: 
+  노드: node8041
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-10T07:28:40+0900 T02794 ts
+  사유: autodE exception: CouldNotGetProperty: Could not get energy
+  노드: node8027
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-10T08:29:14+0900 T10241 ts
+  사유: autodE exception: CouldNotGetProperty: Could not get energy
+  노드: node0595
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-13T09:33:14+09:00 S0 ts
+  사유: autodE exception: CouldNotGetProperty: 
+  노드: n040.hpc
+  조치: §9.3 1회 재실행 (autodE checkpoint 에서 이어 감)
+2026-10-13T09:33:42+09:00 C0105 sp
+  사유: ORCA did not terminate normally: eda eda_frag1 eda_frag2
+  노드: n116.hpc
+  조치: §9.3 1회 재실행 (비정상 출력만 다시)
+2026-10-13T09:34:53+09:00 C0020 sp
+  사유: ORCA did not terminate normally: eda_frag2
+  노드: n116.hpc
+  조치: §9.3 1회 재실행 (비정상 출력만 다시)
+2026-10-16T23:30:34+09:00 T08621 sp
+  사유: ORCA did not terminate normally: eda
+  노드: n116.hpc
+  조치: §9.3 1회 재실행 (비정상 출력만 다시)

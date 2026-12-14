@@ -1,0 +1,113 @@
+=== 1. canary
+  [FAIL] rc=0  ([ 2 -eq 0 ])
+tests/test_main_submit.sh: line 77: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt: No such file or directory
+  [FAIL] d1c 32 개 제출 (구간마다 ⌈8 / 칸⌉)  ([ $(nq) -eq 32 ] && [ $(grep -c ' d1c Q' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/jobs.txt) -eq 32 ])
+grep: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt: No such file or directory
+  [FAIL] 구간별 칸 수가 -v 에 (8·8·6·4, 반응당 8코어 — FIX1 §2)  (grep -q 'SLOTS=8,NC=8,WALL_H=48,SIZE_MIN=0,SIZE_MAX=14' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt && grep -q 'SLOTS=6,NC=8,WALL_H=48,SIZE_MIN=20' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt && grep -q 'SLOTS=4,NC=8,WALL_H=48,SIZE_MIN=25' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt)
+grep: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt: No such file or directory
+  [FAIL] 카나리아 작업 목록 · 세대 0  (grep -q 'GEN=0' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt && grep -q 'TASKS=/gpfs/tmp_cpu2/yeseo1ee/d1/d1_run/canary_tasks.csv' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt && [ "$(cat /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/current)" = 0 ])
+grep: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt: No such file or directory
+  [FAIL] worker.pbs 를 제출  (grep -q 'nurion/worker.pbs' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt)
+tests/test_main_submit.sh: line 77: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt: No such file or directory
+  [FAIL] 카나리아를 두 번 낼 수 없음  ([ 2 -ne 0 ] && [ $(nq) -eq 32 ])
+=== 2. 잡이 남아 있으면 cycle 은 아무것도 바꾸지 않음
+tests/test_main_submit.sh: line 86: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/done/T00001: No such file or directory
+tests/test_main_submit.sh: line 86: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/log/T00001.log: No such file or directory
+tests/test_main_submit.sh: line 86: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/done/T00020: No such file or directory
+tests/test_main_submit.sh: line 86: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/log/T00020.log: No such file or directory
+  [FAIL] rc≠0 · '아직 worker 잡이' · claim·done 그대로  ([ 2 -ne 0 ] && grep -q '아직 worker 잡이' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/ms.log && [ -d /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/claims/T00146 ] && [ -d /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/jobs/T00001 ] && [ $(nq) -eq 32 ])
+=== 3. 세대 0 이 끝난 뒤 cycle
+tests/test_main_submit.sh: line 114: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/attempts/T00148: No such file or directory
+  [FAIL] rc=0  ([ 2 -eq 0 ])
+  [FAIL] 세대 0 닫힘 · 잘린 반응의 claim 지움 · 시도 기록  ([ -f /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/0/closed ] && [ ! -e /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/claims/T00146 ] && grep -q 'reason=killed' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/attempts/T00146)
+  [FAIL] 끝난 2건을 거둠 → outbox 묶음 1개 + sha256 통과  ([ $(ls /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/outbox/*.tar 2>/dev/null | grep -vc workerlogs) -eq 1 ] && ( cd /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/outbox && sha256sum -c --quiet *.sha256 ))
+tests/test_main_submit.sh: line 24: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/ledger/harvested.tsv: No such file or directory
+  [FAIL] 장부 2줄 · 원본 지움  ([ $(( $(wc -l < /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/ledger/harvested.tsv) - 1 )) -eq 2 ] && [ ! -e /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/jobs/T00001 ])
+  [FAIL] quota.txt · 코드 백업  ([ -s /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/quota.txt ] && [ -f /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/ledger/code_backup/worker_pool.sh ])
+awk: fatal: cannot open file `/tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/1/plan.tsv' for reading (No such file or directory)
+  [FAIL] cycle 이 저장소 링크를 새로 만듦 (같은 대상, 15일 삭제 대비)  ([ "$(readlink /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/d1_autode_pilot)" = /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/pilot_target ] && [ $(stat -c %Y /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/d1_autode_pilot) -gt $(( $(date +%s) - 600 )) ])
+head: cannot open '/tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/1/jobs.tsv' for reading: No such file or directory
+awk: fatal: cannot open file `/tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/1/plan.tsv' for reading (No such file or directory)
+  [OK]   큰 분자 구간부터 제출
+cat: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/current: No such file or directory
+  [FAIL] 세대 1: 남은 반응 전부 · 모두 한꺼번에 방식 · 노드  개 제출  ([ "$(cat /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/current)" = 1 ] && [ $(( $(nq) - NC0 )) -eq  ] && [ $(wc -l < /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/1/jobs.tsv) -eq  ] && grep -q '방식 all' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/ms.log)
+awk: fatal: cannot open file `/tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/1/plan.tsv' for reading (No such file or directory)
+tests/test_main_submit.sh: line 24: [: -eq: unary operator expected
+  [FAIL] 세대 1 의 남은 반응 = tasks_m1.csv 의 우선순위 0·1 (2363, 거둔 것 제외)  ([ $(awk -F'\t' 'NR>1{s+=$5} END{print s+0}' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/1/plan.tsv) -eq 2363 ])
+tests/test_main_submit.sh: line 24: [: 0: unary operator expected
+  [FAIL] 본실험 잡은 d1w · tasks_m1.csv · GEN=1 · NC=8  ([ $(grep -c ' d1w Q' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/jobs.txt) -eq  ] && grep -q 'GEN=1,' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt && grep -q 'TASKS=/gpfs/tmp_cpu2/yeseo1ee/d1/d1_run/tasks_m1.csv' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt && ! grep 'GEN=1,' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt | grep -qv 'NC=8,')
+cat: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/max_priority: No such file or directory
+  [FAIL] 우선순위 상한 1 (보류 판정 전, FIX1 §9)  ([ "$(cat /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/max_priority)" = 1 ] && grep -q '보류 판정: 대기' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/ms.log)
+  [FAIL] 잔재 규칙: 끝나지 않은 T00148 → jobs_stale/ · 시도 기록도 옮김  ([ -d /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/jobs_stale/T00148_$(date +%Y%m%d) ] && [ ! -e /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/jobs/T00148 ] && [ ! -e /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/attempts/T00148 ] && [ -f /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/1/fingerprint.json ])
+  [FAIL]   T02935 (FIX1 §2 예외) 와 끝난 T00184 은 그대로  ([ -d /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/jobs/T02935 ] && [ -f /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/jobs/T00184/.fail_ts ] && grep -q 'T02935' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/ms.log)
+  [FAIL] 초기 점검(10건): 새 작업이 아직 없다 (rc 3, 제출은 함)  (grep -q '초기 점검(10건): 새로 끝난 작업이 아직' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/ms.log)
+cat: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/max_inflight: No such file or directory
+tests/test_main_submit.sh: line 24: [: -ge: unary operator expected
+  [FAIL] max_inflight 는 묶지 않는 값  ([ $(cat /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/max_inflight) -ge 11596 ])
+=== 4. 다시 cycle → 거부 · submit 은 넘겨 내지 않음
+  [FAIL] cycle 거부  ([ 2 -ne 0 ] && grep -q '아직 worker 잡이' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/ms.log)
+tests/test_main_submit.sh: line 77: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt: No such file or directory
+  [FAIL] submit: 이미 다 냈으니 0개  ([ 2 -eq 0 ] && [ $(nq) -eq 0 ] && grep -q '제출 0 개' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/ms.log)
+=== 5. qsub 이 중간에 실패 → submit 이 나머지만
+  [FAIL] cycle --no-submit: 닫기·거두기만 (제출 0)  ([ 2 -eq 0 ] && [ $(nq) -eq 0 ] && [ -f /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/1/closed ])
+tests/test_main_submit.sh: line 24: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/2/jobs.tsv: No such file or directory
+tests/test_main_submit.sh: line 24: [: -eq: unary operator expected
+  [FAIL] 세대 2: 5개 내고 qsub 실패로 멈춤 (rc≠0)  ([ 2 -ne 0 ] && [ $(wc -l < /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/2/jobs.tsv) -eq 5 ] && grep -q '3번 연달아 실패' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/ms.log)
+awk: fatal: cannot open file `/tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/2/plan.tsv' for reading (No such file or directory)
+  [FAIL] submit 이 나머지만 채움 (모두  개, 중복 0)  ([ 2 -eq 0 ] && [ $(wc -l < /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/2/jobs.tsv) -eq  ] && [ $(cut -f1 /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/2/jobs.tsv | sort -u | wc -l) -eq  ])
+  [FAIL] 세대 2: 지문이 같으면 잔재 규칙이 아무것도 옮기지 않음  (grep -q '잔재 규칙: 설정·스크립트·환경이 지난 세대와 같다' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/ms_all.log)
+=== 6. STOP 이 있으면 제출하지 않음
+tests/test_main_submit.sh: line 86: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/done/T00056: No such file or directory
+tests/test_main_submit.sh: line 86: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/log/T00056.log: No such file or directory
+tests/test_main_submit.sh: line 77: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt: No such file or directory
+  [FAIL] STOP: 닫기·거두기는 함, 제출 0  ([ 2 -eq 0 ] && [ -f /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/2/closed ] && [ ! -e /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/jobs/T00056 ] && [ $(nq) -eq 0 ] && grep -q 'STOP 이 있다' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/ms.log)
+  [FAIL] resume 뒤 cycle → 세대 3 제출  ([ 2 -eq 0 ] && [ "$(cat /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/current)" = 3 ] && [ $(nq) -gt 0 ] && [ -s /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/log/stop_history.log ])
+  [FAIL] status 가 돈다  ([ 2 -eq 0 ] && grep -q '세대 3' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/ms.log)
+  [OK]   실제 큐·장부는 그대로 (시험 전후 비교)
+=== 7. qstat 이 안 되면 아무것도 하지 않음
+tests/test_main_submit.sh: line 77: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt: No such file or directory
+tests/test_main_submit.sh: line 77: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt: No such file or directory
+cat: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/current: No such file or directory
+  [FAIL] qstat 실패 → rc≠0 · 제출 0 · 세대 그대로  ([ 2 -ne 0 ] && [ $(nq) -eq 0 ] && [ "$(cat /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/current)" = 3 ] && grep -q 'qstat' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/ms.log)
+=== 8. long 풀 (long 큐 120시간): 가장 큰 분자 + parked → d1L, normal 세대는 그 목록을 건너뜀
+tests/test_main_submit.sh: line 183: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/parked/T01657: No such file or directory
+tests/test_main_submit.sh: line 183: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/parked/T02176: No such file or directory
+cat: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/current: No such file or directory
+tests/test_main_submit.sh: line 77: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt: No such file or directory
+cat: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/current: No such file or directory
+  [FAIL] cycle rc=0 · long 목록 16건 (parked 2 + 큰 분자 14)  ([ 2 -eq 0 ] && [ $(grep -c . /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/long.list) -eq 16 ] && grep -qx T01657 /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/long.list && grep -qx T02176 /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/long.list)
+grep: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt: No such file or directory
+tests/test_main_submit.sh: line 24: [: -eq: unary operator expected
+  [FAIL] d1L 잡 2개: -q long · walltime 120 · POOL=long · long/tasks.csv  ([ $(grep -c -- '-N d1L -q long -l walltime=120:00:00' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt) -eq 2 ] && grep -q 'POOL=long,SLOTS=8' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt && grep -q 'TASKS=/tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/long/tasks.csv' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt)
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+FileNotFoundError: [Errno 2] No such file or directory: '/tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/long/tasks.csv'
+tests/test_main_submit.sh: line 24: [: -ge: unary operator expected
+  [FAIL] long 목록은 큰 분자부터 (1단계 최대 24) · 우선순위 2·3 없음  ([ $(python3 -c "import csv; m={r['job_id']:int(r['n_heavy']) for r in csv.DictReader(open('/gpfs/tmp_cpu2/yeseo1ee/d1/d1_run/d1_manifest.csv'))}; t=[r for r in csv.DictReader(open('/tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/long/tasks.csv'))]; print(max(m[r['job_id']] for r in t[:3]))") -ge 23 ] && ! awk -F, 'NR>1 && $3>1' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/long/tasks.csv | grep -q .)
+grep: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/long.list: No such file or directory
+awk: fatal: cannot open file `/tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen//plan.tsv' for reading (No such file or directory)
+awk: fatal: cannot open file `/tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen//plan.tsv' for reading (No such file or directory)
+tests/test_main_submit.sh: line 24: [: -eq: unary operator expected
+  [FAIL] normal 세대  의 남은 반응 = 앞 세대  − parked 2 − long 14 =   ([  -eq $(( np - 2 - 14 )) ])
+head: cannot open '/tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/long.list' for reading: No such file or directory
+tests/test_main_submit.sh: line 196: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/workers/: Is a directory
+tests/test_main_submit.sh: line 86: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/done/T00062: No such file or directory
+tests/test_main_submit.sh: line 86: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/log/T00062.log: No such file or directory
+tests/test_main_submit.sh: line 77: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt: No such file or directory
+  [FAIL] d1L 이 돌아도 cycle 진행 (rc=0) · 그 claim 은 남김 · 거두기도 함  ([ 2 -eq 0 ] && [ -d /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/claims/ ] && [ ! -e /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/jobs/T00062 ] && ! grep -q '아직 worker 잡이' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/ms.log)
+grep: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt: No such file or directory
+tests/test_main_submit.sh: line 24: [: -eq: unary operator expected
+  [FAIL] 살아 있는 d1L 2개 = 한도 2 → long 잡을 더 내지 않음  ([ $(grep -c -- '-N d1L' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt) -eq 2 ])
+  [FAIL] long 명령도 한도를 지킴 (추가 0)  ([ 2 -eq 0 ] && [ $(grep -c -- '-N d1L' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt) -eq 2 ] && grep -q 'long 잡 0개\|long 잡 제출 0 개' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/ms.log)
+  [FAIL] status 에 long 풀 줄 · S0 · D0 대조 · 우선순위 상한  (grep -q 'long 풀: 켜짐' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/ms.log && grep -q 'S0: ' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/ms.log && grep -q '우선순위 상한 1' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/ms.log)
+=== 9. d0check (FIX1 §4.2): C0020 · C0105 를 jobs_pilot_v1/ 로 옮기고 d1v 잡 하나 (빈 폴더에서, 8코어)
+tests/test_main_submit.sh: line 77: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt: No such file or directory
+  [FAIL] rc=0 · 1코어 결과를 jobs_pilot_v1/ 로 · jobs/ 는 비움  ([ 2 -eq 0 ] && [ -f /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/jobs_pilot_v1/C0020/label.json ] && [ -f /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/jobs_pilot_v1/C0105/.done_label ] && [ ! -e /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/jobs/C0020 ])
+tests/test_main_submit.sh: line 77: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt: No such file or directory
+  [FAIL] d1v 잡 1개: d0check_tasks.csv · pilot_manifest.csv · SLOTS=2 · NC=8 · 12시간  ([ $(nq) -eq $(( n7 + 1 )) ] && tail -1 /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt | grep -q -- '-N d1v -l walltime=12:00:00' && tail -1 /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt | grep -q 'GEN=V,SLOTS=2,NC=8,WALL_H=12' && tail -1 /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt | grep -q 'TASKS=/gpfs/tmp_cpu2/yeseo1ee/d1/d1_run/d0check_tasks.csv,MANIFEST=/gpfs/tmp_cpu2/yeseo1ee/d1/d1_run/pilot_manifest.csv' && [ -s /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/queue/gen/V/jobs.tsv ])
+tests/test_main_submit.sh: line 77: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/qsub_calls.txt: No such file or directory
+  [FAIL] d1v 가 있으면 다시 내지 않음 · 옮긴 1코어 결과는 그대로  ([ 2 -ne 0 ] && [ $(nq) -eq $(( n7 + 1 )) ] && [ -f /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/scratch/jobs_pilot_v1/C0020/label.json ])
+  [FAIL] d1v 가 도는 동안 cycle 은 거부  ([ 2 -ne 0 ] && grep -q '아직 worker 잡이' /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/ms.log)
+
+=== 결과: 통과 2 · 실패 43 ===
+시험 폴더를 남겨 둔다: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285  (명령 출력: /tmp/d1chk.yeseo1ee.1007792/d1_mstest.3673285/ms_all.log)

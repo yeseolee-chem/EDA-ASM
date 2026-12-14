@@ -170,6 +170,34 @@ plan_and_submit_long() {
     submit_long
 }
 
+submit_skl_topup() {   # $1 = 세대, $2 = 낼 SKL 잡 수 (2026-10-08 사용자: 대기 행에 SKL 도 최대로). 기록: gen/<세대>/skl_jobs.tsv
+    # TASKS = 작업 목록 전체 (tasks_all.csv, 예상 큰 것부터): 끝난 · 잡힌 · parked · long 목록 행은 worker 가 건너뛴다.
+    # (skl/tasks.csv 는 sklreclaim 이 SKL 목록에 남은 행만으로 줄여 두었다.) norm_skl 은 사용자당 동시 실행 5 — 넘으면 줄여서 낸다.
+    local gen=$1 want=$2 run i out sub=0 fails=0 hi=999 sj
+    [[ "$want" =~ ^[0-9]+$ ]] || { echo "  D1_TOPUP_SKL=$want 는 0 이상의 정수가 아니다"; return 1; }
+    sj=$(skl_jobs) || { echo "  qstat 을 읽지 못했다 — SKL 잡을 내지 않는다"; return 1; }
+    run=$(echo "$sj" | grep -c . || true)
+    if [ $((run + want)) -gt 5 ]; then want=$(( run >= 5 ? 0 : 5 - run )); echo "  norm_skl 동시 실행 한도 5: 지금 ${run}개 → ${want}개만 낸다"; fi
+    [ "${D1_TOPUP_ORPHANS:-}" = 1 ] && hi=0999          # 새 잡의 크기 구간 이름을 따로 (cycle_tools topplan 과 같은 까닭)
+    touch "$Q/gen/$gen/skl_jobs.tsv"
+    for (( i = 0; i < want; i++ )); do
+        out=$("$QSUB" -N d1S -q norm_skl -l "select=1:ncpus=$SKL_NCPUS:mpiprocs=1:ompthreads=$SKL_NCPUS" -l "walltime=${SKL_WALL_H}:00:00" \
+              -v "GEN=$gen,POOL=skl,SLOTS=$SKL_SLOTS,NC=$NC_CFG,WALL_H=$SKL_WALL_H,SIZE_MIN=0,SIZE_MAX=$hi,SPEED=$SKL_SPEED,TASKS=$TASKS_FILE" \
+              "$WORKER_PBS" 2>&1)
+        if [[ "$out" =~ ^[0-9]+\. ]]; then
+            printf '%s\t%s\n' "${out%%.*}" "$(date -Is)" >> "$Q/gen/$gen/skl_jobs.tsv"
+            echo "$(date -Is) gen=$gen d1S topup norm_skl slots=$SKL_SLOTS $out" >> "$Q/submissions.log"
+            sub=$((sub+1)); fails=0
+        else
+            fails=$((fails+1)); echo "  SKL qsub 실패 ($fails): $out"
+            [ $fails -ge 3 ] && { echo "  SKL qsub 이 3번 연달아 실패 — 멈춘다 (이번에 $sub 개)"; return 1; }
+            sleep 10; i=$((i-1))
+        fi
+        sleep "${QSUB_PAUSE:-0.3}"
+    done
+    echo "  SKL 잡 제출 $sub 개"
+}
+
 submit_topup() {   # $1 = 세대. gen/<세대>/topup.tsv 의 workers 만큼 d1w 잡 (KNL normal). 기록: gen/<세대>/topup_jobs.tsv
     local gen=$1 tp="$Q/gen/$1/topup.tsv" lo hi slots nc ntask want i out fails=0 sub=0
     [ -f "$tp" ] || { echo "보충 계획이 없다: $tp"; return 1; }
@@ -405,8 +433,19 @@ topup)
     echo "=== 보충 (세대 $g) $(date '+%F %T')"
     "$PY" aggregate_run.py --hold --config "$CONFIG" --queue "$Q" --out "$RESULTS" 2>&1 | sed 's/^/  /'
     if [ "${2:-}" = "--reclaim-skl" ]; then
-        if [ -n "$(skl_jobs | awk '$3=="R"')" ]; then echo "  SKL 잡이 돌고 있다 — 회수하지 않는다"
+        if [ "${D1_TOPUP_ORPHANS:-}" = 1 ]; then
+            # 주인 없는 claim 보충 (2026-10-07): SKL 잡이 qstat 에서 모두 사라진 뒤에만, 회수가 성공해야 보충한다
+            # (SKL 목록에 남은 행은 normal · long 이 건너뛰므로, 새 잡이 먼저 뜨면 그 행을 '넘겨받을 것 없음'으로 표시해 버린다)
+            sj=$(skl_jobs) || { echo "  qstat 을 읽지 못했다 — 보충하지 않는다"; exit 1; }
+            [ -z "$sj" ] || { echo "  SKL 잡이 아직 qstat 에 있다 ($(echo "$sj" | grep -c .)개) — 끝난 뒤 다시"; exit 1; }
+            "$PY" cycle_tools.py sklreclaim --config "$CONFIG" 2>&1 | sed 's/^/  /'
+            [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "  SKL 회수를 하지 못했다 — 보충하지 않는다"; exit 1; }
+        elif [ -n "$(skl_jobs | awk '$3=="R"')" ]; then echo "  SKL 잡이 돌고 있다 — 회수하지 않는다"
         else "$PY" cycle_tools.py sklreclaim --config "$CONFIG" | sed 's/^/  /'; fi
+    fi
+    if [ "${D1_TOPUP_RELEASE_LONG:-}" = 1 ]; then      # 2026-10-08: long 목록의 안 잡힌 행을 normal · SKL 도 잡게 푼다
+        "$PY" cycle_tools.py longrelease --config "$CONFIG" 2>&1 | sed 's/^/  /'
+        [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "  long 목록을 풀지 못했다 — 보충하지 않는다"; exit 1; }
     fi
     $PREFLIGHT || { echo "점검 실패 — 제출하지 않는다"; exit 1; }
     mp=$(cat "$Q/max_priority" 2>/dev/null || echo 9); lpr=$(cat "$Q/long_prio" 2>/dev/null || echo "")
@@ -418,6 +457,17 @@ topup)
     echo "--- KNL normal 보충"
     "$PY" cycle_tools.py topplan --config "$CONFIG" --gen "$g" --tasks "$TASKS_FILE" || exit 1
     submit_topup "$g" || exit 1
+    if [ "${D1_TOPUP_SKL:-0}" != 0 ]; then
+        echo "--- SKL 보충 (norm_skl, ${SKL_NCPUS}코어 × ${SKL_SLOTS}칸)"
+        submit_skl_topup "$g" "$D1_TOPUP_SKL" || exit 1
+    fi
+    ;;
+release-orphans)
+    # 2026-10-08: 주인 잡이 끝난 claim 을 풀어 어느 칸이든 새로 잡게 한다 (worker 의 넘겨받기가 .cleared 표시에 막힐 때)
+    g=$(cur_gen); [ "$g" -ge 1 ] || { echo "본실험 세대가 없다"; exit 1; }
+    [ -f "$Q/STOP" ] && { echo "STOP 이 있다 — 하지 않는다: $(head -1 "$Q/STOP")"; exit 1; }
+    echo "=== 주인 잡이 끝난 claim 풀기 (세대 $g) $(date '+%F %T')"
+    "$PY" cycle_tools.py orphanrelease --config "$CONFIG" --gen "$g"
     ;;
 d0check)
     echo "=== D0 대조 재계산 (SPEC_D1_FIX1 §4.2): C0020 · C0105, 빈 폴더에서, 반응당 ${NC_CFG}코어 · EDA $(${PY} -c "import yaml;print(yaml.safe_load(open('$CONFIG'))['sp_stage']['eda_nprocs'])")프로세스 ==="

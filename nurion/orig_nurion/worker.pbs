@@ -1,0 +1,29 @@
+#!/bin/bash
+#PBS -V
+#PBS -N d1w
+#PBS -q normal
+#PBS -l select=1:ncpus=68:mpiprocs=1:ompthreads=68
+#PBS -l walltime=48:00:00
+#PBS -A etc
+#PBS -r n
+#PBS -j oe
+#PBS -o /scratch/e1977a01/d1_scratch/queue/pbslog/
+# =====================================================================
+# D1 본실험 worker — 노드 하나에서 칸 SLOTS 개가 작업 풀을 돈다 (worker_pool.sh).
+# 직접 qsub 하지 않는다. nurion/main_submit.sh (canary · cycle · submit) 가 점검을 통과한 뒤 제출한다.
+# worker 는 아무것도 제출하지 않는다 (세대 방식: 48시간마다 사용자가 cycle).
+#   변수 (qsub -v): GEN SLOTS NC WALL_H SIZE_MIN SIZE_MAX TASKS
+#   -r n: 노드 고장 때 PBS 가 같은 잡 번호로 다시 돌리지 않게 한다. 다시 돌리면 그 잡의 옛 claim 이
+#         "살아 있는 잡" 것으로 보여 넘겨받을 수 없다. 죽은 잡의 반응은 같은 세대의 다른 worker 가
+#         넘겨받거나, 다음 세대가 이어 받는다.
+# 로그: /scratch/e1977a01/d1_scratch/queue/log/worker.<잡번호>.log (도는 동안에도 볼 수 있다)
+# =====================================================================
+set -uo pipefail
+RUN_DIR=/scratch/e1977a01/d1_run
+# 파일럿과 같은 환경 (모듈·PATH·venv·PILOT_DIR·OMPI 설정). 없으면 아무것도 하지 않는다.
+source "$RUN_DIR/nurion/env.sh" || { echo "env.sh 를 읽지 못했다"; exit 2; }
+# 한 노드에서 mpirun 여러 개가 동시에 돈다. 묶기(binding)를 끄지 않으면 저마다 0번 코어부터
+# 잡아 같은 코어에 몰릴 수 있다 (np ≤ 2 이면 OpenMPI 기본값이 core 묶기다).
+export OMPI_MCA_hwloc_base_binding_policy=none
+export RUN_DIR
+exec bash "$RUN_DIR/worker_pool.sh"

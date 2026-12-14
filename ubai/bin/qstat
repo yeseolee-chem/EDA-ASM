@@ -1,0 +1,18 @@
+#!/bin/bash
+# ubai/bin/qstat — 누리온 PBS "qstat" 의 UBAI (SLURM) 대역. 고치는 코드는 없다: env.sh 가 QSTAT=이 파일로 두고 PATH 맨 앞에 둔다.
+#   qstat -u USER : PBS 표와 같은 열 순서로 내 잡을 적는다 (squeue 가 보여 주는 PD · R · CG … 만 — 끝난 잡은 없다).
+#                   $1 잡번호  $4 잡 이름  $10 상태(Q R E …).  읽는 곳: worker_pool.sh alive_jobs (1열),
+#                   main_submit.sh my_jobs (1 · 4 · 10열), cycle_tools.py alive_job_ids (1열), preflight.py pilot_jobs (1열)
+#   qstat -B      : 서버가 응답하는가 (main_submit.sh my_jobs)
+#   qstat -f <id> : 아무것도 적지 않는다 (preflight.py pilot_jobs 는 " = " 줄이 없으면 파일럿 잡이 아니라고 본다)
+# squeue 가 실패하면 아무것도 적지 않고 rc≠0 — 부르는 쪽은 모두 그때 목록을 믿지 않는다. stdin 은 읽지 않는다.
+case "${1:-}" in
+    -B) exec squeue -h -u "${USER:-$(id -un)}" -o %A </dev/null >/dev/null ;;
+    -f) exit 0 ;;
+    -u) u=${2:-${USER:-$(id -un)}} ;;
+    *)  u=${USER:-$(id -un)} ;;
+esac
+out=$(squeue -h -u "$u" -o '%A %u %P %j %t %D %C %M %l' </dev/null 2>/dev/null) || exit 1
+echo "$out" | awk 'NF {st = $5; if (st == "PD" || st == "CF") st = "Q"; else if (st == "CG") st = "E"; else if (st == "S" || st == "ST") st = "S";
+                     print $1 ".ubai", $2, $3, $4, "-", $6, $7, "-", $9, st, $8}'
+exit 0

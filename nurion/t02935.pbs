@@ -1,0 +1,72 @@
+#!/bin/bash
+#PBS -V
+#PBS -N d1T2935
+#PBS -q normal
+#PBS -l select=1:ncpus=68:mpiprocs=1:ompthreads=68
+#PBS -l walltime=48:00:00
+#PBS -A etc
+#PBS -r n
+#PBS -j oe
+#PBS -o /scratch/e1977a01/d1_run/nurion/t02935.pbslog
+# =====================================================================
+# T02935 이어 돌리기 (2026-10-07 사용자 지시) — 파일럿 잡 d1B(10/4 18:37 – 10/6 18:37)가 벽시계로 끝난 뒤.
+#   cd /scratch/e1977a01/d1_run && qsub nurion/t02935.pbs
+#
+# - d1B 와 같은 사슬: run_task.sh T02935 pilot_manifest.csv ts;stereo;ref;inputs;sp;label (반응당 8코어, FIX1 §2).
+#   run_task.sh 는 /scratch 의 옛 방식 ts/ 폴더를 먼저 ts.tar 로 남긴 뒤 노드 로컬로 옮겨 이어 간다 (10분마다 ts.tar 갱신).
+#   autodE 는 끝난 계산의 출력을 다시 쓰고 남은 것만 돈다. 잘리면 이 잡을 다시 내면 ts.tar 에서 이어 간다.
+# - 환경은 본 worker(nurion/worker.pbs)와 같다: env.sh + hwloc 바인딩 끔.
+# - 파일럿 후처리(gates · d0_compare → results/P2.json)는 하지 않는다 (파일럿 결과를 덮어쓰지 않는다).
+# - FIX1 §2: T02935 는 잔재 규칙에서 빠진다 (cycle_tools STALE_EXEMPT). 작업 목록(tasks_all.csv)에 없어 worker 는 잡지 않는다.
+# =====================================================================
+set -uo pipefail
+RUN_DIR=/scratch/e1977a01/d1_run
+JOB=T02935
+cd "$RUN_DIR" || exit 1
+source "$RUN_DIR/nurion/env.sh" || { echo "env.sh 를 읽지 못했다"; exit 2; }
+export OMPI_MCA_hwloc_base_binding_policy=none      # worker.pbs 와 같게
+
+MPI_OK=1
+[ -f "$RUN_DIR/nurion/mpi_status.txt" ] && . "$RUN_DIR/nurion/mpi_status.txt"
+[ "$MPI_OK" = 1 ] || { echo "ORCA 병렬이 안 된다(MPI_OK=$MPI_OK) — 돌리지 않는다 (FIX1 §2)"; exit 2; }
+
+CONFIG="$RUN_DIR/config_run.yaml"
+MANIFEST="$RUN_DIR/pilot_manifest.csv"
+STAGES="ts;stereo;ref;inputs;sp;label"
+cfgv() { "$D1_PY" -c "import yaml;print(yaml.safe_load(open('$CONFIG'))$1)" 2>/dev/null; }
+NC=8
+CPT="$(cfgv "['cpus_per_task']")"
+[ "$NC" -eq "${CPT:-x}" ] 2>/dev/null || { echo "cores mismatch: NC=$NC (config cpus_per_task=$CPT) — 돌리지 않는다"; exit 1; }
+SCRATCH="$(cfgv "['scratch']")"
+JD="$SCRATCH/jobs/$JOB"
+[ -d "$JD" ] || { echo "$JD 가 없다"; exit 1; }
+[ -f "$JD/.done_label" ] && { echo "$JOB: 이미 라벨까지 끝났다 — 할 일 없음"; exit 0; }
+ls "$JD"/.fail_* >/dev/null 2>&1 && { echo "$JOB: 실패 표시가 있다 — 돌리지 않는다: $(ls "$JD"/.fail_*)"; exit 0; }
+
+# 두 잡이 같은 폴더를 쓰지 않게: 잠금 폴더에 잡 번호. 그 잡이 아직 qstat 에 있으면 멈춘다 (벽시계로 죽은 잡의 잠금은 넘겨받는다).
+LOCK="$JD/.t02935.lock"
+ME="${PBS_JOBID:-manual}"; ME="${ME%%.*}"
+if ! mkdir "$LOCK" 2>/dev/null; then
+    other=$(cat "$LOCK/job" 2>/dev/null)
+    if [ -n "$other" ] && [ "$other" != "$ME" ] && qstat "$other" >/dev/null 2>&1; then
+        echo "$JOB: 다른 잡($other)이 돌고 있다 — 멈춘다"; exit 1
+    fi
+    echo "$JOB: 남은 잠금(잡 ${other:-?})을 넘겨받음"
+fi
+echo "$ME" > "$LOCK/job"
+trap 'rm -rf "$LOCK"' EXIT
+
+echo "===== $JOB 이어 돌리기  $(date -Is)  node $(uname -n)  잡 ${PBS_JOBID:-?} ====="
+echo "  TMPDIR=${TMPDIR:-없음} · 반응당 ${NC}코어 · manifest $(basename "$MANIFEST")"
+mkdir -p "$RUN_DIR/nurion/logs"
+LOG="$RUN_DIR/nurion/logs/$JOB.resume_${ME}.log"
+T0=$(date +%s)
+RUN_DIR="$RUN_DIR" D1P_CONFIG="$CONFIG" D1P_MANIFEST="$MANIFEST" SLURM_CPUS_PER_TASK="$NC" \
+    bash "$RUN_DIR/run_task.sh" "$JOB" "$MANIFEST" "$STAGES" > "$LOG" 2>&1
+rc=$?
+last=""
+for s in ts stereo ref inputs sp label; do [ -f "$JD/.done_$s" ] && last="$s"; done
+f="$(ls "$JD"/.fail_* 2>/dev/null | head -1)"
+echo "  rc=$rc · 벽시계 $(( ($(date +%s) - T0) / 60 )) 분 · 마지막 완료 단계 ${last:-없음}${f:+ · 실패 $(basename "$f"): $(head -c 120 "$f")}"
+echo "  로그: $LOG"
+echo "===== 끝 $(date -Is) ====="

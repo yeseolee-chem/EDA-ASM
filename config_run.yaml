@@ -3,21 +3,21 @@
 # parity with the D0 labels (labels_all.json). Only the "host" block and the "run" block may be edited.
 
 # ---------------------------------------------------------------- host (EDIT for this server)
-repo_root: /home01/e1977a01/d1_env/EDA-ASM
-scratch: /scratch/e1977a01/d1_scratch
+repo_root: /gpfs/tmp_cpu2/yeseo1ee/d1/home01/d1_env/EDA-ASM      # UBAI (Nurion: /home01/e1977a01/d1_env/EDA-ASM)
+scratch: /gpfs/tmp_cpu2/yeseo1ee/d1/d1_scratch                   # UBAI (Nurion: /scratch/e1977a01/d1_scratch)
 conda_sh: null
 conda_env: null
-venv: /home01/e1977a01/d1_env/venv
-orca_bin: /home01/e1977a01/orca_6_1_1_linux_x86-64_shared_openmpi418_avx2/orca
-xtb_bin: /home01/e1977a01/d1_env/xtb-6.7.1/bin/xtb
-mpi_root: /home01/e1977a01/d1_env/openmpi-4.1.8f
+venv: /gpfs/tmp_cpu2/yeseo1ee/d1/home01/d1_env/venv                # UBAI: python 3.9.5 venv, same packages (ubai/install.slurm)
+orca_bin: /home1/yeseo1ee/orca_6_1_1_avx2/orca       # UBAI install = Nurion's shared_openmpi418_avx2 build, all 3,030 files sha256-equal (ubai/premigration)
+xtb_bin: /gpfs/tmp_cpu2/yeseo1ee/d1/home01/d1_env/xtb-6.7.1/bin/xtb
+mpi_root: /gpfs/tmp_cpu2/yeseo1ee/d1/home01/d1_env/openmpi-4.1.8f   # Nurion's OpenMPI 4.1.8f rebuilt on UBAI (same source + configure; no XPMEM/UCX)
 g16_bin: null                                      # stays null: the TS engine is ORCA (validated); changing it is a user decision
 cpus_per_task: 8
 maxcore_mb: 3000                                   # autodE %maxcore per core (TS stage); SPs keep 3500 (frozen below)
 
 # ---------------------------------------------------------------- D0 references (read-only; only the two control reactions are needed)
 labels_all: labels_all.json                        # relative to repo_root
-d0_profiles: /scratch/e1977a01/d1_run/d0_profiles     # D0 대조 2행(20, 105)만 복사해 둠
+d0_profiles: /gpfs/tmp_cpu2/yeseo1ee/d1/d1_run/d0_profiles     # D0 대조 2행(20, 105)만 복사해 둠
 d0_csv: null                                       # full_dataset.csv            (only for the optional D0-wide S0 steps)
 d0_inputs_standalone: null                         # UBAI-only D0 input files    (only for the optional byte-parity step)
 d0_inputs_eda_smd: null
@@ -80,10 +80,7 @@ run:
   same_ts: {rmsd_A: 0.10, dform_A: 0.02}
   nc: 8                         # cores per reaction = cpus_per_task (SPEC_D1_FIX1 §2: worker and run_task refuse to run otherwise)
   bands:                        # reactions per node by molecule size (heavy atoms), 8 cores each. Same MPI ranks per node as the
-    - {min: 0,  max: 14, slots: 8}    # earlier 4-core plan (64/64/48/32 ranks): node memory is set by the ORCA Hessian
-    - {min: 15, max: 19, slots: 8}    # (SCFRESP 745 MB/rank at 347 bf, ~nbf^2.4; ~82 GB usable per node). EDA is small:
-    - {min: 20, max: 24, slots: 6}    # pilot EDA peak 242 MB (1 process, 672 bf); 8-process peak is measured in FIX1 §4.2.
-    - {min: 25, max: 99, slots: 4}
+    - {min: 0,  max: 99, slots: 1}    # UBAI: one 8-core reaction per SLURM job, 10 jobs at once (user 2026-10-13). Nurion: 0-14/15-19 8, 20-24 6, 25-99 4 slots per KNL node
   local_trees: [ts, sp]         # stages whose working tree lives in node memory ($TMPDIR is tmpfs, 84.7 GB — nodelocal_probe
                                 # 2026-10-05); /scratch keeps one checkpoint tar per stage, refreshed every 10 min
   row_growth_files: 70          # /scratch files one in-flight reaction may hold with local trees (measured 2026-10-05:
@@ -93,7 +90,7 @@ run:
   quota_files_frac: 0.85        # new claims stop when files used + in-flight growth would pass this share of the limit
   interim_stop_kills: false     # §9.4 as written: an interim STOP only stops new claims (running calculations finish); true would also write STOP_NOW
   long_pool:                    # long queue (120 h, 30 jobs per user) — user arrangement 2026-10-05: all 11,596 rows at once
-    enabled: true
+    enabled: false              # UBAI: off — every job is 48 h (CLAUDE.md); Nurion: true (long queue 120 h)
     select: cy_d                # carbonyl ylide D skeletons (slowest-risk class) + parked; per size band (run.bands slots)
     jobs: 30
     slots: 8                    # (only for the old "largest" selection)
@@ -109,12 +106,12 @@ run:
   long_priority: null           # (stage-1 plan used 3) — FIX1 §9 priority 3 (D-skeleton carbonyl ylides, slowest): only the long pool (120 h) takes them
                                 # ($Q/long_prio; KNL normal and SKL skip them). main_submit.sh topup sends them to -q long.
   skl_pool:                     # SKL (norm_skl: Xeon Gold 6148, 40 cores, 187 GB; ~6x KNL per process — results/HW_REPORT_skl.md)
-    enabled: true               # the largest rows of a generation (by heavy atoms) go here; KNL normal skips them ($Q/skl.list)
+    enabled: false              # UBAI: off — no second CPU class queue (Nurion: true, norm_skl took the largest rows; KNL normal skipped $Q/skl.list)
     jobs: 5                     # norm_skl max_run 5 per user
     slots: 5                    # 40 cores / 8
     ncpus: 40
     speed: 5.5                  # SKL / KNL per process (HW_REPORT: 6.4x single, 5.9x at 8 processes)
     rows: 150                   # (used only without pred_h; with pred_h the SKL share is jobs x slots x fill_h x speed)                   # 2026-10-05 plan: top 150 of stage-1 priority 0-1 (~16 h on 25 SKL slots, model)
     walltime_h: 48
-  ledger_dir: /home01/e1977a01/d1_ledger            # harvest ledger (not purged): what is finished, where it went
-  outbox_dir: /scratch/e1977a01/d1_scratch/outbox   # bundles of finished rows for the user to move off the server
+  ledger_dir: /gpfs/tmp_cpu2/yeseo1ee/d1/home01/d1_ledger            # UBAI (Nurion: /home01/e1977a01/d1_ledger)
+  outbox_dir: /gpfs/tmp_cpu2/yeseo1ee/d1/d1_scratch/outbox   # UBAI (Nurion: /scratch/e1977a01/d1_scratch/outbox)

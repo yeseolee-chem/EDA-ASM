@@ -1,0 +1,52 @@
+#!/bin/bash
+# ubai/bin/qsub — 누리온 PBS "qsub" 의 UBAI (SLURM) 대역. 부르는 곳: nurion/main_submit.sh submit_plan · d0check (long · SKL 풀은 config 에서 꺼져 있다).
+#   qsub -N <이름> -l walltime=HH:MM:SS -v "K=V,K=V,..." <스크립트>   →   sbatch, 성공하면 "<잡번호>.pbs" 한 줄 (PBS 와 같은 꼴:
+#   main_submit 은 ^[0-9]+\. 를 보고, cycle_tools submitted_jobs 는 submissions.log 의 "<번호>.pbs" 를 읽는다). 실패하면 sbatch 의 말과 rc 1.
+# 바꾸는 것
+#   - 벽시계: 언제나 --time=48:00:00 (CLAUDE.md). worker 의 자기 마감은 -v 의 WALL_H 그대로 (누리온과 같다: d0check 는 12).
+#   - 코어 = SLOTS × NC, 메모리 = SLOTS × 48G, 파티션 cpu1,cpu2 (먼저 비는 쪽 — CLAUDE.md "idle 인 쪽"; QSUB_PARTITION 으로 바꿀 수 있다)
+#   - 환경: -v 변수 + ubai/relay.conf 의 조율 값(SPEED · QUOTA_KB_FRAC · TMP_MIN_GB)만 넘긴다. 부르는 셸의 나머지 환경은 넘기지 않는다
+#     (누리온은 잡마다 새 로그인 셸이었다). worker.pbs 가 env.sh 를 읽어 나머지를 채운다.
+#   - --comment="d1 gen=<GEN> <표식>": 제출마다 고유 표식. sbatch 가 실패를 알렸는데 잡은 만들어진 경우(시간 초과) 그 표식으로 찾아
+#     번호를 돌려준다 — main_submit 이 같은 worker 를 다시 내지 않게. relay 의 adopt 도 이 comment 로 jobs.tsv 와 맞춘다.
+set -uo pipefail
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+name=d1w; queue=normal; vars=""
+while [ $# -gt 1 ]; do
+    case "$1" in
+        -N) name=$2; shift 2 ;;
+        -q) queue=$2; shift 2 ;;
+        -l) shift 2 ;;                       # walltime · select: SLURM 쪽은 아래에서 정한다
+        -v) vars=$2; shift 2 ;;
+        *)  echo "qsub(ubai): 모르는 인자 $1"; exit 1 ;;
+    esac
+done
+script=${1:?qsub(ubai): 스크립트가 없다}
+[ "$queue" = normal ] || { echo "qsub(ubai): 큐 '$queue' 는 UBAI 에 없다 (long · SKL 풀은 config 에서 꺼져 있다)"; exit 1; }
+ev=(); SL=1; NCV=8; GENV=""
+IFS=, read -ra kv <<< "$vars"
+for x in "${kv[@]}"; do
+    [[ "$x" =~ ^[A-Za-z_][A-Za-z0-9_]*=.*$ ]] || { echo "qsub(ubai): 변수 꼴이 아니다: '$x'"; exit 1; }
+    ev+=("$x")
+    case "$x" in SLOTS=*) SL=${x#SLOTS=} ;; NC=*) NCV=${x#NC=} ;; GEN=*) GENV=${x#GEN=} ;; esac
+done
+[[ "$SL" =~ ^[0-9]+$ && "$NCV" =~ ^[0-9]+$ ]] || { echo "qsub(ubai): SLOTS=$SL NC=$NCV"; exit 1; }
+if [ -f "$HERE/relay.conf" ]; then
+    while IFS='=' read -r k v; do
+        case "$k" in SPEED|QUOTA_KB_FRAC|TMP_MIN_GB)
+            printf '%s\n' "${ev[@]}" | grep -q "^$k=" || ev+=("$k=${v%%[[:space:]#]*}") ;; esac
+    done < <(grep -E '^(SPEED|QUOTA_KB_FRAC|TMP_MIN_GB)=' "$HERE/relay.conf")
+fi
+tok="q$$.$(date +%s%N)"
+out=$(env -i HOME="$HOME" USER="${USER:-$(id -un)}" LOGNAME="${USER:-$(id -un)}" PATH=/usr/bin:/bin LANG=C "${ev[@]}" \
+      sbatch --parsable -J "$name" -p "${QSUB_PARTITION:-cpu1,cpu2}" --nodes=1 --ntasks=1 --cpus-per-task=$(( SL * NCV )) --mem=$(( SL * 48 ))G \
+             --time=48:00:00 --no-requeue --export=ALL --comment="d1 gen=$GENV $tok" "$script" 2>&1)
+rc=$?
+id=${out%%;*}
+if [ $rc -eq 0 ] && [[ "$id" =~ ^[0-9]+$ ]]; then echo "$id.pbs"; exit 0; fi
+for _ in 1 2 3; do              # 실패를 알렸지만 잡이 만들어졌을 수 있다 — 표식으로 찾는다
+    sleep 10
+    id=$(squeue -h -u "${USER:-$(id -un)}" -n "$name" -o "%A|%k" 2>/dev/null | awk -F"|" -v t="$tok" "index(\$2, t) {print \$1; exit}")
+    [[ "$id" =~ ^[0-9]+$ ]] && { echo "$id.pbs"; exit 0; }
+done
+echo "qsub(ubai): sbatch 실패 (rc=$rc): $(echo "$out" | tr "\n" " ")"; exit 1

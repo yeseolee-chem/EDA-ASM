@@ -1,0 +1,58 @@
+=== 1. canary
+  [OK]   rc=0
+  [OK]   d1c 32 개 제출 (구간마다 ⌈8 / 칸⌉)
+  [FAIL] 구간별 칸 수가 -v 에 (8·8·6·4, 반응당 8코어 — FIX1 §2)  (grep -q 'SLOTS=8,NC=8,WALL_H=48,SIZE_MIN=0,SIZE_MAX=14' /tmp/d1chk2.yeseo1ee.1007802/d1_mstest.397820/qsub_calls.txt && grep -q 'SLOTS=6,NC=8,WALL_H=48,SIZE_MIN=20' /tmp/d1chk2.yeseo1ee.1007802/d1_mstest.397820/qsub_calls.txt && grep -q 'SLOTS=4,NC=8,WALL_H=48,SIZE_MIN=25' /tmp/d1chk2.yeseo1ee.1007802/d1_mstest.397820/qsub_calls.txt)
+  [OK]   카나리아 작업 목록 · 세대 0
+  [OK]   worker.pbs 를 제출
+  [OK]   카나리아를 두 번 낼 수 없음
+=== 2. 잡이 남아 있으면 cycle 은 아무것도 바꾸지 않음
+  [OK]   rc≠0 · '아직 worker 잡이' · claim·done 그대로
+=== 3. 세대 0 이 끝난 뒤 cycle
+  [OK]   rc=0
+  [OK]   세대 0 닫힘 · 잘린 반응의 claim 지움 · 시도 기록
+  [OK]   끝난 2건을 거둠 → outbox 묶음 1개 + sha256 통과
+  [OK]   장부 2줄 · 원본 지움
+  [OK]   quota.txt · 코드 백업
+  [OK]   cycle 이 저장소 링크를 새로 만듦 (같은 대상, 15일 삭제 대비)
+  [OK]   큰 분자 구간부터 제출
+  [OK]   세대 1: 남은 반응 전부 · 모두 한꺼번에 방식 · 노드 1000 개 제출
+  [FAIL] 세대 1 의 남은 반응 = tasks_m1.csv 의 우선순위 0·1 (2363, 거둔 것 제외)  ([ $(awk -F'\t' 'NR>1{s+=$5} END{print s+0}' /tmp/d1chk2.yeseo1ee.1007802/d1_mstest.397820/scratch/queue/gen/1/plan.tsv) -eq 2363 ])
+  [FAIL] 본실험 잡은 d1w · tasks_m1.csv · GEN=1 · NC=8  ([ $(grep -c ' d1w Q' /tmp/d1chk2.yeseo1ee.1007802/d1_mstest.397820/jobs.txt) -eq 1000 ] && grep -q 'GEN=1,' /tmp/d1chk2.yeseo1ee.1007802/d1_mstest.397820/qsub_calls.txt && grep -q 'TASKS=/gpfs/tmp_cpu2/yeseo1ee/d1/d1_run/tasks_m1.csv' /tmp/d1chk2.yeseo1ee.1007802/d1_mstest.397820/qsub_calls.txt && ! grep 'GEN=1,' /tmp/d1chk2.yeseo1ee.1007802/d1_mstest.397820/qsub_calls.txt | grep -qv 'NC=8,')
+cat: /tmp/d1chk2.yeseo1ee.1007802/d1_mstest.397820/scratch/queue/max_priority: No such file or directory
+  [FAIL] 우선순위 상한 1 (보류 판정 전, FIX1 §9)  ([ "$(cat /tmp/d1chk2.yeseo1ee.1007802/d1_mstest.397820/scratch/queue/max_priority)" = 1 ] && grep -q '보류 판정: 대기' /tmp/d1chk2.yeseo1ee.1007802/d1_mstest.397820/ms.log)
+  [OK]   잔재 규칙: 끝나지 않은 T00148 → jobs_stale/ · 시도 기록도 옮김
+  [OK]     T02935 (FIX1 §2 예외) 와 끝난 T00184 은 그대로
+  [OK]   초기 점검(10건): 새 작업이 아직 없다 (rc 3, 제출은 함)
+  [OK]   max_inflight 는 묶지 않는 값
+=== 4. 다시 cycle → 거부 · submit 은 넘겨 내지 않음
+  [OK]   cycle 거부
+  [OK]   submit: 이미 다 냈으니 0개
+=== 5. qsub 이 중간에 실패 → submit 이 나머지만
+  [OK]   cycle --no-submit: 닫기·거두기만 (제출 0)
+  [OK]   세대 2: 5개 내고 qsub 실패로 멈춤 (rc≠0)
+  [OK]   submit 이 나머지만 채움 (모두 1000 개, 중복 0)
+  [OK]   세대 2: 지문이 같으면 잔재 규칙이 아무것도 옮기지 않음
+=== 6. STOP 이 있으면 제출하지 않음
+  [OK]   STOP: 닫기·거두기는 함, 제출 0
+  [OK]   resume 뒤 cycle → 세대 3 제출
+  [OK]   status 가 돈다
+  [OK]   실제 큐·장부는 그대로 (시험 전후 비교)
+=== 7. qstat 이 안 되면 아무것도 하지 않음
+  [OK]   qstat 실패 → rc≠0 · 제출 0 · 세대 그대로
+=== 8. long 풀 (long 큐 120시간): 가장 큰 분자 + parked → d1L, normal 세대는 그 목록을 건너뜀
+  [OK]   cycle rc=0 · long 목록 16건 (parked 2 + 큰 분자 14)
+  [OK]   d1L 잡 2개: -q long · walltime 120 · POOL=long · long/tasks.csv
+  [FAIL] long 목록은 큰 분자부터 (1단계 최대 24) · 우선순위 2·3 없음  ([ $(python3 -c "import csv; m={r['job_id']:int(r['n_heavy']) for r in csv.DictReader(open('/gpfs/tmp_cpu2/yeseo1ee/d1/d1_run/d1_manifest.csv'))}; t=[r for r in csv.DictReader(open('/tmp/d1chk2.yeseo1ee.1007802/d1_mstest.397820/scratch/queue/long/tasks.csv'))]; print(max(m[r['job_id']] for r in t[:3]))") -ge 23 ] && ! awk -F, 'NR>1 && $3>1' /tmp/d1chk2.yeseo1ee.1007802/d1_mstest.397820/scratch/queue/long/tasks.csv | grep -q .)
+  [OK]   normal 세대 4 의 남은 반응 = 앞 세대 11592 − parked 2 − long 14 = 11576
+  [OK]   d1L 이 돌아도 cycle 진행 (rc=0) · 그 claim 은 남김 · 거두기도 함
+  [OK]   살아 있는 d1L 2개 = 한도 2 → long 잡을 더 내지 않음
+  [OK]   long 명령도 한도를 지킴 (추가 0)
+  [FAIL] status 에 long 풀 줄 · S0 · D0 대조 · 우선순위 상한  (grep -q 'long 풀: 켜짐' /tmp/d1chk2.yeseo1ee.1007802/d1_mstest.397820/ms.log && grep -q 'S0: ' /tmp/d1chk2.yeseo1ee.1007802/d1_mstest.397820/ms.log && grep -q '우선순위 상한 1' /tmp/d1chk2.yeseo1ee.1007802/d1_mstest.397820/ms.log)
+=== 9. d0check (FIX1 §4.2): C0020 · C0105 를 jobs_pilot_v1/ 로 옮기고 d1v 잡 하나 (빈 폴더에서, 8코어)
+  [OK]   rc=0 · 1코어 결과를 jobs_pilot_v1/ 로 · jobs/ 는 비움
+  [OK]   d1v 잡 1개: d0check_tasks.csv · pilot_manifest.csv · SLOTS=2 · NC=8 · 12시간
+  [OK]   d1v 가 있으면 다시 내지 않음 · 옮긴 1코어 결과는 그대로
+  [OK]   d1v 가 도는 동안 cycle 은 거부
+
+=== 결과: 통과 39 · 실패 6 ===
+시험 폴더를 남겨 둔다: /tmp/d1chk2.yeseo1ee.1007802/d1_mstest.397820  (명령 출력: /tmp/d1chk2.yeseo1ee.1007802/d1_mstest.397820/ms_all.log)

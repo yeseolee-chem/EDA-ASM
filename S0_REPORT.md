@@ -1,4 +1,4 @@
-# S0_REPORT — 2026-10-05T23:18:45+0900  host node0710
+# S0_REPORT — 2026-10-13T10:48:44+09:00  host n040.hpc
 
 
 ===== 1. 버전 =====
@@ -27,7 +27,7 @@
   matplotlib 3.9.4 · backend Agg
 [OK]   import matplotlib (autodE 가 경로 그림을 그릴 때 쓴다)
 [OK]   코어 수 SLURM_CPUS_PER_TASK=8 = cpus_per_task
-  python /home01/e1977a01/d1_env/venv/bin/python3 · 노드 node0710 · TMPDIR /var/tmp/pbs.24044596.pbs
+  python /gpfs/tmp_cpu2/yeseo1ee/d1/home01/d1_env/venv/bin/python3 · 노드 n040.hpc · TMPDIR /tmp/d1s0.yeseo1ee.1007859
 
 ===== 2. 번들 무결성 (스펙 §3.2) =====
 d1_manifest.csv: OK
@@ -107,7 +107,7 @@ orca_parse / gates
 [OK]   method_lines/gates
 groups 400  own match 966  mirror match 966  sibling comparisons 1630  failures 0
 [OK]   stereo_check 400행
-{'quad': (0, 1, 3, 4), 'phi0': -180.0, 'n_points': 60, 'rotatable': False, 'end_diff': 0.00779994276368902, 'max_bias': 8.391495943803617, 'barrier': 38.00363664936736}
+{'quad': (0, 1, 3, 4), 'phi0': -180.0, 'n_points': 60, 'rotatable': False, 'end_diff': 0.007806217856719493, 'max_bias': 8.391495943803617, 'barrier': 38.00364919955676}
 XTB_SCAN_FORMAT PASS
 [OK]   xtb 출력 형식
 
@@ -118,40 +118,42 @@ Si 표 OK (원 spec §4.4 의 세 곳)
 
 ===== 6. smoke chain (가장 작은 반응 하나, 빈 폴더에서) =====
   기존 S0 → jobs_stale/
-/home01/e1977a01/d1_env/EDA-ASM/D1_build/d1_autode_pilot/pilot_env.sh: line 6: null: No such file or directory
-/home01/e1977a01/d1_env/EDA-ASM/D1_build/d1_autode_pilot/pilot_env.sh: line 7: conda: command not found
-[23:30:05] S0 ts 시작
-[S0] ts: start 2026-10-05T23:30:05+0900 on node0710
-S0: TS ok  imag=-439.79800572779  d_form=['2.174', '2.483']  dE‡(sp)=9.584020177762733  config TS/reactant=/  wall=0.51 h
+/gpfs/tmp_cpu2/yeseo1ee/d1/home01/d1_env/EDA-ASM/D1_build/d1_autode_pilot/pilot_env.sh: line 6: null: No such file or directory
+
+CondaError: Run 'conda init' before 'conda activate'
+
+[10:50:33] S0 ts 시작
+[S0] ts: start 2026-10-13T10:50:33+09:00 on n040.hpc
+S0: TS ok  imag=-439.8002891762215  d_form=['2.174', '2.484']  dE‡(sp)=9.450017570437273  config TS/reactant=/  wall=0.10 h
 [S0] ts: done
-[00:00:38] S0 ts 완료
-[00:00:38] S0 stereo 시작
-[S0] stereo: start 2026-10-06T00:00:38+0900 on node0710
+[10:56:47] S0 ts 완료
+[10:56:47] S0 stereo 시작
+[S0] stereo: start 2026-10-13T10:56:47+09:00 on n040.hpc
 S0: stereo ok (0 centres, matched as requested)
 [S0] stereo: done
-[00:00:44] S0 stereo 완료
-[00:00:44] S0 ref 시작
-[S0] ref: start 2026-10-06T00:00:44+0900 on node0710
-S0: ref ok  source=coley_port alt_used=0  port: frozen=0 to_run=False use_alt=False (xtb gate: dE_xtb -0.003 >= -0.1 kcal/mol)
+[10:56:47] S0 stereo 완료
+[10:56:47] S0 ref 시작
+[S0] ref: start 2026-10-13T10:56:47+09:00 on n040.hpc
+S0: ref ok  source=coley_port alt_used=0  port: frozen=0 to_run=False use_alt=False (xtb gate: dE_xtb -0.000 >= -0.1 kcal/mol)
 [S0] ref: done
-[00:09:26] S0 ref 완료
-[00:09:26] S0 inputs 시작
-[S0] inputs: start 2026-10-06T00:09:26+0900 on node0710
-S0: 5 inputs written (q1=0, q2=0, n_f1=4, n_f2=6, d_form=2.174/2.483, alt_used=0)
+[10:57:46] S0 ref 완료
+[10:57:46] S0 inputs 시작
+[S0] inputs: start 2026-10-13T10:57:46+09:00 on n040.hpc
+S0: 5 inputs written (q1=0, q2=0, n_f1=4, n_f2=6, d_form=2.174/2.484, alt_used=0)
 [S0] inputs: done
-[00:09:32] S0 inputs 완료
-[00:09:32] S0 sp: /scratch 폴더를 노드 로컬로 옮김 (7 항목)
-[00:09:32] S0 sp 시작
-[S0] sp: start 2026-10-06T00:09:32+0900 on node0710
+[10:57:47] S0 inputs 완료
+[10:57:47] S0 sp: /scratch 폴더를 노드 로컬로 옮김 (7 항목)
+[10:57:47] S0 sp 시작
+[S0] sp: start 2026-10-13T10:57:47+09:00 on n040.hpc
 [S0] sp: no done marker (rc=0) — see log; a crash without .fail_sp is retried on resubmit
-[00:13:52] S0 sp: 결과를 /scratch 로 되돌림 (63 파일)
-[00:13:52] S0 sp 완료
-[00:13:52] S0 label 시작
-[S0] label: start 2026-10-06T00:13:52+0900 on node0710
-S0: label ok  barrier=9.52 d1=16.82 d2=3.01 elst=-32.69 pauli=63.29 oi=-33.89 disp=-3.73 cpcm=0.24 cds=-3.51
+[10:58:28] S0 sp: 결과를 /scratch 로 되돌림 (63 파일)
+[10:58:28] S0 sp 완료
+[10:58:28] S0 label 시작
+[S0] label: start 2026-10-13T10:58:28+09:00 on n040.hpc
+S0: label ok  barrier=9.50 d1=16.81 d2=3.00 elst=-32.65 pauli=63.23 oi=-33.87 disp=-3.73 cpcm=0.23 cds=-3.51
 [S0] label: done
-[00:13:57] S0 label 완료
-[00:13:57] S0 사슬 완료
+[10:58:29] S0 label 완료
+[10:58:29] S0 사슬 완료
 [OK]   smoke 사슬 완주
 
 ===== 7. OptTS 입력 머리부 (스펙 §5) =====
@@ -160,15 +162,15 @@ ts/S0/transition_states/TS_ts_guess_YYX7wq_template_0-4_2-3_optts_orca.inp
 [OK]   OptTS 머리부
 
 ===== 8. smoke 결과 검사 =====
-[PASS] /scratch/e1977a01/d1_scratch/jobs/S0
+[PASS] /gpfs/tmp_cpu2/yeseo1ee/d1/d1_scratch/jobs/S0
     g1_identity                  0.000e+00 ≤ 1e-06  ok
-    g2_sum6_minus_bond           1.066e-02 ≤ 0.11  ok
-    g3_channel_closure           1.066e-02 ≤ 0.11  ok
-    g_bond_reference             1.193e-08 ≤ 0.02  ok
+    g2_sum6_minus_bond           1.086e-02 ≤ 0.11  ok
+    g3_channel_closure           1.086e-02 ≤ 0.11  ok
+    g_bond_reference             9.410e-09 ≤ 0.02  ok
     g_audit_no_problems          ok
     g_uniform_orca611_smd_water  ok
 [OK]   게이트
-[OK]   /scratch/e1977a01/d1_scratch/jobs/S0
+[OK]   /gpfs/tmp_cpu2/yeseo1ee/d1/d1_scratch/jobs/S0
 
 1 / 1 통과
 [OK]   입력 문구(SMD 3회)

@@ -22,6 +22,92 @@
 - 칸은 남은 시간 안에 끝날 행만 큰 것부터 잡는다 (pred_h ÷ 속도 × 1.3 ≤ 남은 시간 − 2 h). 예상보다 길어 남은 행은 long 잡이 거둔다.
 - 순서는 아래 0-FIX1 그대로 (S0 PASS · D0 대조 PASS 뒤에 cycle 한 번).
 
+## 0-DPP. 사용자 결정 (2026-10-06 15:16 KST): 아직 시작하지 않은 D'' 행(DppC · DppT) 634행을 이번 세대에서 뺌
+
+- 까닭: autodE 가 형태를 만들 때 3,8-다이메틸사이클로옥타인의 두 메틸 입체중심 배치를 지키지 못한다. 돌고 있는 D'' 120행 표본(저장소 입체 게이트와 같은 판정)에서 TS 출발 구조가 다른 이성질체인 행이 DppC 37% · DppT 38% → 입체 게이트에서 버려진다.
+- 기준 구조도 같다: `make_reference.py` 는 다이폴라로파일 기준 구조로 autodE 반응물을 그대로 쓰고, 반응하는 결합이 C=C 일 때만 배치를 비교한다 (D'' 는 삼중결합이라 검사 없음). 표본에서 반응물이 다른 이성질체인 행 DppC 37% · DppT 60% → 게이트를 통과한 D'' 라벨도 d2(`frag2_rel`)가 틀릴 수 있다. **D'' 라벨은 기준 구조를 이성질체별로 한 번 다시 계산해 바로잡기 전에는 쓰지 않는다.**
+- 한 것: `$Q/parked/<id>` 634개 (normal · SKL 풀이 건너뜀) + `$Q/long/tasks.csv` 에서 그 행 제거 (long 풀은 parked 를 건너뛰지 않는다). 돌고 있는 D'' 651행은 그대로.
+- 기록 · 백업: `$Q/log/dpp_parked_20261006_061650.txt` (행 목록), `$Q/log/long_tasks.csv.bak_dpp_20261006_061650`.
+- 되돌리기 (worker 가 읽는 중이어도 안전하게 임시 파일 → mv):
+  `cd /scratch/e1977a01/d1_scratch/queue && grep -v '^#' log/dpp_parked_20261006_061650.txt | xargs -I{} rm -f parked/{} && cp log/long_tasks.csv.bak_dpp_20261006_061650 long/.tasks.csv.undo && mv long/.tasks.csv.undo long/tasks.csv`
+- **다음 cycle 전에 정할 것:** `cycle_tools.py` longplan 은 parked 행을 다음 세대 long 목록에 넣는다 — 그대로 cycle 하면 이 634행이 long 풀에서 돈다. 보고서(aggregate_run)는 이 행들을 "parked — 48시간 안에 끝나지 않음" 으로 적는다 (문구만 다름).
+
+## 0-TOPUP. 사용자 결정 (2026-10-06 16시대 KST): normal 을 동시 실행 한도까지 보충 — 363 잡
+
+- 까닭: 실측이 예측보다 느리다 (같은 시각에 시작한 KNL 행의 ts 통과 비율로 본 실제/예측 ≈ 1.4–2.0; 처음 끝난 10건의 0.84 는 가장 빠른 행만 본 값).
+- 한도 (nurion/limits_raw/qstat_Qf_normal.txt): normal 사용자당 동시 실행 800 · 실행+대기 1,000. 제출 때 normal 437 (d1w 436 + 파일럿 d1B) → 363.
+- 명령: `cd /scratch/e1977a01/d1_run && D1_TOPUP_MAX=363 /bin/bash nurion/main_submit.sh topup`
+  - `cycle_tools.py topplan` 은 `D1_TOPUP_MAX` 가 있으면 합을 그 수로 줄이고, 구간 몫을 대기 행 예상 합 ÷ 칸에 비례해 나누며, 한 줄에 잡 하나씩 구간을 섞어 적는다 (qsub 이 도중에 멈춰도 구간 비율이 같다). 없으면 예전과 같다 (구간마다 ⌈행 / 칸⌉).
+  - 보충 잡은 normal 풀 규칙 그대로: 아무도 잡지 않은 행만 claim (done · failed · parked · long · SKL 목록 제외) — 같은 행을 두 번 계산하지 않는다.
+- 바뀌기 전 파일: `cycle_tools.py.bak_20261006_071403`.
+
+### 0-TOPUP-2. 첫 normal 잡 · SKL 잡이 벽시계로 끝난 뒤 (10/8 07:30 이후) · 보충 잡 363개가 끝난 뒤 (10/8 16:45 이후)
+
+잘린 행(주인 잡이 끝난 claim)은 체크포인트가 남아 있지만, 남은 시간이 짧은 잡은 '남은 시간 안에 끝날 행만' 규칙 때문에 넘겨받지 못한다. 새 48시간 잡을 내서 넘겨받게 한다.
+
+```
+cd /scratch/e1977a01/d1_run
+find /scratch/e1977a01/d1_scratch/queue/workers -maxdepth 1 -name '*.alive' ! -newermt "@$(( $(date +%s) - 900 ))" -printf '%f\n' | wc -l
+NN=$(qstat -u $USER | awk '$1 ~ /^[0-9]/ && $3=="normal"' | wc -l); echo "normal $NN → 여유 $((800-NN))"
+D1_TOPUP_ORPHANS=1 D1_TOPUP_MAX=$((800-NN)) QSUB_PAUSE=2 /bin/bash nurion/main_submit.sh topup --reclaim-skl 2>&1 | tee ~/d1_topup_$(date +%m%d_%H%M).log
+```
+
+- 첫 줄(find)은 worker 가 죽은 잡을 찾는 식과 같다: 07:30 에는 수백(첫 잡 436 + SKL 5)이 나와야 하고 오류가 없어야 한다. 0 이거나 오류면 넘겨받기가 안 되니 보충하지 않는다.
+- 여유가 0 이하면 내지 않는다.
+- `D1_TOPUP_ORPHANS=1` 이면:
+  - SKL 잡이 qstat 에 하나라도 있으면, 또는 SKL 회수가 실패하면 보충하지 않는다 (main_submit.sh).
+  - 끝난 지 15분이 안 된 잡의 claim 이나 벽시계가 지났는데 qstat 에 남은 잡이 있으면 "아직 하지 않는다 — 15분쯤 뒤 같은 명령을 다시" 로 멈춘다 (cycle_tools.py).
+  - 넘겨받을 수 있는 claim 만 센다 (주인 잡이 qstat 에 없고, owner 파일과 .alive 가 15분 넘게 그대로, 그 행이 주인의 .claims 에 있음).
+  - 새 잡의 크기 구간 이름은 014 · 019 · 024 · 099 로 따로 쓴다. 맡는 구간은 같다 (worker 가 숫자로 비교). 예전 잡이 남긴 '넘겨받을 것 없음' 표시(`workers/<잡>.cleared.<구간>`)가 새 잡을 막지 않게 하려는 것이다. 2026-10-07 검토에서 재현하고 고쳤다.
+- 출력에서 볼 것: `SKL 회수: …` · `보충 계획 … (그중 주인 잡이 끝난 claim K건) → 노드 X개` · `보충 잡 제출 X 개`.
+- 20–40분 뒤: 새 잡 로그의 `stale claim 인계` 수가 K 에 가까워야 한다.
+- 바뀌기 전 파일: `cycle_tools.py.bak_20261007_134504`, `nurion/main_submit.sh.bak_20261007_134504`.
+- 새 잡도 세대 1 이라 `cycle` 은 모든 d1w 잡이 끝난 뒤(10/10 무렵)에만 칠 수 있다.
+- 2026-10-08 08:0x 실제로 실행: 주인 없는 claim 496 · 551행 → KNL 98노드. 새 잡이 7분 만에 85행을 넘겨받았다 (누리온에서 처음).
+
+### 0-TOPUP-4. 잘린 행은 넘겨받기 대신 claim 풀기로 (2026-10-08 사용자 허락)
+
+10/8 08:03–08:08 에 끝난 잡 288개 전부가 새 구간 이름(014 · 019 · 024 · 099)으로도 '넘겨받을 것 없음' 표시가 되었다. 그 뒤로는 넘겨받기가 한 건도 없었고, 잘린 391행이 남았다.
+- worker 는 칸 하나가 넘겨받기에 실패하면, 아직 행이 남은 죽은 잡까지 한꺼번에 표시한다.
+- 누리온 qstat 이 그 반복문의 입력을 먹는 것으로 보인다 (추정).
+- worker_pool.sh 는 FP 파일이라 고치지 않는다.
+
+```
+cd /scratch/e1977a01/d1_run && /bin/bash nurion/main_submit.sh release-orphans 2>&1 | tee ~/d1_release_$(date +%m%d_%H%M).log
+```
+
+- `cycle_tools.py orphanrelease` 는 cycle close 와 같은 일을 주인 잡이 끝난 claim 에만 한다.
+  - 대상: 주인 잡이 qstat 에 없고, owner 파일과 .alive 가 15분 넘게 그대로이며, 그 행이 주인의 .claims 에 있다.
+  - 시도 기록에 `closed_by=release` 끝 줄을 남기고, `.packlock` 을 정리하고, claim 폴더를 `$Q/released/<행>.<시각>` 으로 옮긴다.
+  - worker 가 넘겨받을 때 쓰는 표식 폴더로 경합을 막는다.
+- 막 끝난 잡(15분 안)이나 벽시계가 지났는데 qstat 에 남은 잡이 있으면 아무것도 풀지 않는다. 15분 뒤 다시 친다.
+- 풀린 행은 아무도 잡지 않은 행이 된다. 빈 칸은 IDLE_WAIT_S(10분) 안에 새 claim 으로 잡고, run_task.sh 가 체크포인트에서 이어 간다. 표시와 qstat 은 상관없다.
+- 15분쯤 뒤에도 남은 대기 행은 보충으로 낸다. 0-TOPUP-2 의 NN 줄과 topup 줄을 쓰되, SKL 잡이 도는 동안에는 `--reclaim-skl` 을 뺀다.
+- 16:40 이후 보충 잡 363개가 끝난 뒤에도 같은 순서로 한다: release-orphans → 15분 → topup.
+- 바뀌기 전 파일: `cycle_tools.py.bak_20261008_035752`, `nurion/main_submit.sh.bak_20261008_035752`.
+
+### 0-TOPUP-3. 대기 행을 남은 잡에 모두 연결 + SKL 최대 (2026-10-08 사용자)
+
+10/8 08:44 기준 대기 177행은 모두 long 목록(카르보닐 일라이드 D · Dp)에 있었다. normal · SKL worker 는 long 목록 행을 건너뛰므로, long 칸 158개가 다 찬 동안 기다리기만 했다.
+
+```
+cd /scratch/e1977a01/d1_run
+NN=$(qstat -u $USER | awk '$1 ~ /^[0-9]/ && $3=="normal"' | wc -l); echo "normal $NN → 여유 $((800-NN))"
+D1_TOPUP_RELEASE_LONG=1 D1_TOPUP_SKL=5 D1_TOPUP_ORPHANS=1 D1_TOPUP_MAX=$((800-NN)) QSUB_PAUSE=2 /bin/bash nurion/main_submit.sh topup 2>&1 | tee ~/d1_topup_$(date +%m%d_%H%M).log
+```
+
+- `D1_TOPUP_RELEASE_LONG=1`: `cycle_tools.py longrelease` 가 long 목록에서 아직 아무도 잡지 않은 행을 뺀다.
+  - 끝난 것 · 잡힌 것 · parked 는 남긴다.
+  - 백업은 `$Q/log/long.list.bak_release_<시각>` 이다.
+  - long/tasks.csv 는 그대로라 long 칸이 비면 long 도 계속 잡는다. claim 이 하나뿐이라 두 번 돌지 않는다.
+- `D1_TOPUP_SKL=5`: norm_skl 에 d1S 잡을 5개까지 낸다.
+  - norm_skl 은 사용자당 동시 실행 5개라, 이미 돌고 있는 것을 빼고 낸다.
+  - 작업 목록은 전체(tasks_all.csv)를 쓴다. skl/tasks.csv 는 sklreclaim 이 SKL 목록에 남은 행만으로 줄여 두었기 때문이다.
+  - 크기 구간 이름은 0-0999 를 쓴다.
+- KNL 은 남은 대기 행마다 한 칸씩 계획한다. SKL 25칸이 그중 일부를 먼저 잡으면 남는 KNL 노드는 20–30분 뒤 스스로 끝난다.
+- **이 SKL 잡이 도는 동안에는 `--reclaim-skl` 을 붙이지 않는다.** D1_TOPUP_ORPHANS=1 일 때 `--reclaim-skl` 은 SKL 잡이 qstat 에 있으면 보충을 거부한다. 16:45 이후 보충(0-TOPUP-2)도 `--reclaim-skl` 없이 친다.
+- 바뀌기 전 파일: `cycle_tools.py.bak_20261007_235055`, `nurion/main_submit.sh.bak_20261007_235055`.
+
 ## 0-FIX1. SPEC_D1_FIX1 (2026-10-05) 순서 — 아래 §0 보다 먼저
 
 본실험은 **1단계(tasks_m1.csv, 2,954행)** 만 돈다. 반응당 8코어 (= cpus_per_task), EDA 8프로세스, 노드당 8·8·6·4칸.

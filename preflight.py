@@ -28,7 +28,7 @@ import argparse, csv, hashlib, io, json, os, re, shutil, subprocess, sys, tarfil
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-BUNDLE = Path("/scratch/e1977a01/d1_run_bundle.tar.gz")
+BUNDLE = HERE.parent / "d1_run_bundle.tar.gz"     # UBAI: $B/d1_run_bundle.tar.gz (Nurion: /scratch/e1977a01/d1_run_bundle.tar.gz)
 REPO_COMMIT = "3d5284f"
 FROZEN = ("ts_stage", "sp_stage", "gates", "report", "seed")
 PILOT_D1 = ("T00019", "T00836", "T00879", "T01165", "T01206", "T01914", "T01916", "T02894", "T02935", "T10385")
@@ -116,7 +116,7 @@ def main() -> int:
         r = subprocess.run(["bash", "-n", str(HERE / f)], capture_output=True, text=True)
         check(f"bash 문법 {f}", r.returncode == 0, r.stderr.strip()[:120])
     wp = (HERE / "nurion" / "worker.pbs").read_text()
-    check("worker.pbs: -r n (노드 고장 때 같은 번호로 다시 돌지 않음)", re.search(r"^#PBS -r n\s*$", wp, re.M) is not None)
+    check("worker.pbs: --no-requeue (노드 고장 때 같은 번호로 다시 돌지 않음; 누리온 #PBS -r n)", re.search(r"^#SBATCH --no-requeue\s*$", wp, re.M) is not None)
     run = cfg.get("run") or {}
     bands = run.get("bands") or []
     man_rows = list(csv.DictReader(open(HERE / "d1_manifest.csv")))
@@ -129,7 +129,7 @@ def main() -> int:
     try:
         ldir.mkdir(parents=True, exist_ok=True)
         t = ldir / f".write_test.{os.getpid()}"; t.write_text("x"); t.unlink()
-        check("장부 폴더 쓰기 (/home01, 15일 삭제 대상 아님)", str(ldir).startswith("/home01/"), str(ldir))
+        check("장부 폴더 쓰기 (UBAI $B/home01 — 누리온 /home01, 15일 삭제 대상 아님)", str(ldir).startswith(str(HERE.parent / "home01") + "/"), str(ldir))
     except Exception as e:
         check("장부 폴더 쓰기 (/home01, 15일 삭제 대상 아님)", False, f"{ldir}: {e}")
     st = (nur / "mpi_status.txt").read_text() if (nur / "mpi_status.txt").is_file() else ""

@@ -1,29 +1,62 @@
 #!/bin/bash
-#PBS -V
-#PBS -N d1w
-#PBS -q normal
-#PBS -l select=1:ncpus=68:mpiprocs=1:ompthreads=68
-#PBS -l walltime=48:00:00
-#PBS -A etc
-#PBS -r n
-#PBS -j oe
-#PBS -o /scratch/e1977a01/d1_scratch/queue/pbslog/
+#SBATCH --job-name=d1w
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=48G
+#SBATCH --time=48:00:00
+#SBATCH --no-requeue
+#SBATCH --output=/gpfs/tmp_cpu2/yeseo1ee/d1/d1_scratch/queue/pbslog/%j.OU
 # =====================================================================
-# D1 본실험 worker — 노드 하나에서 칸 SLOTS 개가 작업 풀을 돈다 (worker_pool.sh).
-# 직접 qsub 하지 않는다. nurion/main_submit.sh (canary · cycle · submit) 가 점검을 통과한 뒤 제출한다.
-# worker 는 아무것도 제출하지 않는다 (세대 방식: 48시간마다 사용자가 cycle).
-#   변수 (qsub -v): GEN SLOTS NC WALL_H SIZE_MIN SIZE_MAX TASKS
-#   -r n: 노드 고장 때 PBS 가 같은 잡 번호로 다시 돌리지 않게 한다. 다시 돌리면 그 잡의 옛 claim 이
-#         "살아 있는 잡" 것으로 보여 넘겨받을 수 없다. 죽은 잡의 반응은 같은 세대의 다른 worker 가
-#         넘겨받거나, 다음 세대가 이어 받는다.
-# 로그: /scratch/e1977a01/d1_scratch/queue/log/worker.<잡번호>.log (도는 동안에도 볼 수 있다)
+# D1 본실험 worker — UBAI (SLURM) 판. 누리온 원본(PBS)은 nurion/orig_nurion/worker.pbs. 하는 일은 같다:
+# env.sh 를 읽고 worker_pool.sh 를 돈다. 칸 SLOTS 개가 작업 풀을 돈다 (UBAI 는 잡당 1칸 × 8코어).
+# 직접 sbatch 하지 않는다. nurion/main_submit.sh (submit · d0check) 가 ubai/bin/qsub 를 거쳐 제출한다
+# (qsub shim 이 -v 변수만 넘기고 코어 = SLOTS × NC, 메모리 = SLOTS × 48G 로 덮어쓴다).
+#   변수: GEN SLOTS NC WALL_H SIZE_MIN SIZE_MAX TASKS (+ d0check 의 MANIFEST PACK) · SPEED QUOTA_KB_FRAC TMP_MIN_GB (ubai/relay.conf)
+#   --no-requeue: 누리온 #PBS -r n 과 같다. 같은 잡 번호로 다시 돌면 그 잡의 옛 claim 이 "살아 있는 잡" 것으로 보여 넘겨받을 수 없다.
+# 노드 로컬 폴더: 누리온은 PBS 가 잡마다 tmpfs $TMPDIR(/var/tmp/pbs.<잡>)를 만들고 지웠다. UBAI 의 /tmp 도 tmpfs(노드 메모리)지만
+#   잡마다 만들어 주지도 지워 주지도 않는다 → /tmp/d1w.$USER.<잡> 를 만들고, 끝날 때(벽시계 TERM 포함) 지운다.
+#   /scratch(GPFS)로 대신 돌리지 않는다 (run_task.sh 와 같은 규칙) — 못 만들면 worker_pool 을 띄우지 않고 rc 2.
+# 로그: /gpfs/tmp_cpu2/yeseo1ee/d1/d1_scratch/queue/log/worker.<잡번호>.log
 # =====================================================================
 set -uo pipefail
-RUN_DIR=/scratch/e1977a01/d1_run
-# 파일럿과 같은 환경 (모듈·PATH·venv·PILOT_DIR·OMPI 설정). 없으면 아무것도 하지 않는다.
+RUN_DIR=/gpfs/tmp_cpu2/yeseo1ee/d1/d1_run
+Q=/gpfs/tmp_cpu2/yeseo1ee/d1/d1_scratch/queue
 source "$RUN_DIR/nurion/env.sh" || { echo "env.sh 를 읽지 못했다"; exit 2; }
-# 한 노드에서 mpirun 여러 개가 동시에 돈다. 묶기(binding)를 끄지 않으면 저마다 0번 코어부터
-# 잡아 같은 코어에 몰릴 수 있다 (np ≤ 2 이면 OpenMPI 기본값이 core 묶기다).
+export PBS_JOBID=$SLURM_JOB_ID                      # worker_pool.sh 의 잡 번호 (UBAI ~1.0e6, 누리온 ~2.4e7 — 겹치지 않는다)
+echo "[$(date '+%F %T')] d1w $SLURM_JOB_ID on $(hostname -s) · cpus ${SLURM_CPUS_PER_TASK:-?} · GEN=${GEN:-?} SLOTS=${SLOTS:-?} NC=${NC:-?} SPEED=${SPEED:-1}"
+
+# 1) 이 노드에 남은 내 죽은 worker 의 폴더를 지운다. squeue 를 한 번 읽어 그 목록에 내가 있을 때만 믿고,
+#    목록에 없고 하트비트(.alive)도 15분 넘게 그대로이며 폴더도 15분 넘게 그대로인 것만 지운다.
+ids=$(squeue -h -u "$USER" -o %A </dev/null 2>/dev/null) && echo "$ids" | grep -qx "$SLURM_JOB_ID" && \
+for d in /tmp/d1w."$USER".*; do
+    [ -d "$d" ] || continue
+    j=${d##*.}; [[ "$j" =~ ^[0-9]+$ ]] && [ "$j" != "$SLURM_JOB_ID" ] || continue
+    echo "$ids" | grep -qx "$j" && continue
+    [ -n "$(find "$Q/workers/$j.alive" -mmin -15 2>/dev/null)" ] && continue
+    [ -n "$(find "$d" -maxdepth 0 -mmin +15 2>/dev/null)" ] || continue
+    rm -rf "$d" && echo "  남은 폴더 지움: $d"
+done
+
+# 2) 노드 로컬 폴더. 이 노드의 다른 d1 잡 몫까지 TMP_MIN_GB 씩 남아 있어야 한다 (tmpfs 는 노드 메모리를 쓴다).
+T=/tmp/d1w.$USER.$SLURM_JOB_ID
+n=$(ls -d /tmp/d1w."$USER".* 2>/dev/null | grep -vxF "$T" | wc -l)
+f=$(df -Pk /tmp 2>/dev/null | awk 'NR==2{print $4}')
+need=$(( ${TMP_MIN_GB:-20} * (n + 1) * 1048576 ))
+[ "${f:-0}" -ge "$need" ] || { echo "/tmp 여유 ${f:-?} KB < 필요 $need KB (이 노드의 d1 잡 $n 개 + 이 잡) — worker 를 띄우지 않는다"; exit 2; }
+mkdir -p "$T" || { echo "노드 로컬 폴더를 만들 수 없다: $T"; exit 2; }
+export TMPDIR=$T
+trap 'rm -rf "$T"' EXIT
+trap 'exit 143' TERM INT HUP
+
+# 3) 쿼터를 읽을 수 없으면 worker 를 띄우지 않는다 (worker_pool 은 10분마다 다시 보며 벽시계까지 기다린다). 30초마다 10번까지 다시 본다
+for i in $(seq 1 10); do
+    "$LFS" quota -u "$USER" /scratch >/dev/null 2>&1 && break
+    [ "$i" = 10 ] && { echo "쿼터를 읽지 못했다 ($LFS, 10번) — worker 를 띄우지 않는다"; exit 2; }
+    sleep 30
+done
+
+# 한 노드에서 mpirun 여러 개가 동시에 돈다. 묶기(binding)를 끄지 않으면 저마다 0번 코어부터 잡아 같은 코어에 몰릴 수 있다.
 export OMPI_MCA_hwloc_base_binding_policy=none
 export RUN_DIR
-exec bash "$RUN_DIR/worker_pool.sh"
+bash "$RUN_DIR/worker_pool.sh"

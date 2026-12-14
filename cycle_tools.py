@@ -240,34 +240,239 @@ def claimed(qdir: Path) -> set[str]:
     return {x for x in os.listdir(qdir / "claims") if ".takeover." not in x} if (qdir / "claims").is_dir() else set()
 
 
+# ---------------------------------------------------------------- 주인 잡이 끝난 claim (2026-10-07 사용자: 첫 normal 잡이 끝난 뒤 보충)
+# worker 의 인계 규칙(worker_pool.sh claim_is_stale)과 같다: owner 의 잡이 qstat 에 없고, owner 파일(하트비트가 2분마다 건드린다)이
+# STALE_AGE_S 넘게 그대로다. owner 파일이 없는 claim 은 세지 않는다 (worker 는 EMPTY_OWNER_AGE_S = 6시간을 기다린다).
+# 환경변수 D1_TOPUP_ORPHANS=1 일 때만 쓴다: topplan 은 이런 행을 아직 아무도 잡지 않은 행처럼 세고, sklreclaim 은 SKL 목록에서 푼다.
+# 새 worker 는 이 행들을 worker_pool.sh 의 인계(takeover)로 넘겨받아 체크포인트(ts.tar · sp.tar)에서 이어 간다.
+def alive_job_ids() -> set[str] | None:
+    """qstat -u $USER 의 잡 번호 (worker 의 alive_jobs 와 같은 파싱). qstat 이 실패하면 None. 시험에서는 QSTAT 로 바꾼다."""
+    user = os.environ.get("USER") or os.environ.get("LOGNAME") or ""
+    try:
+        out = subprocess.run([os.environ.get("QSTAT", "qstat"), "-u", user], capture_output=True, text=True, timeout=180)
+    except Exception:
+        return None
+    if out.returncode != 0:
+        return None
+    ids = set()
+    for line in out.stdout.splitlines():
+        tok = line.split()
+        if tok and re.match(r"^[0-9]+", tok[0]):
+            ids.add(re.sub(r"[.\[].*$", "", tok[0]))
+    return ids
+
+
+def submitted_jobs(qdir: Path) -> dict[str, str]:
+    """이 캠페인이 낸 잡 번호 → submissions.log 의 줄 (끝 칸이 '<번호>.pbs')."""
+    out = {}
+    p = qdir / "submissions.log"
+    if p.is_file():
+        for line in p.read_text(errors="replace").splitlines():
+            m = re.search(r"\s(\d+)\.pbs\s*$", line)
+            if m:
+                out[m.group(1)] = line
+    return out
+
+
+def orphan_claims(qdir: Path) -> tuple[set[str], str, dict]:
+    """(주인 잡이 끝난 claim 의 task 집합, 한 줄 설명, 세부 수). qstat 을 믿을 수 없으면 ValueError — 아무것도 세지 않는다.
+    worker 가 넘겨받을 수 있는 것만 센다: owner 의 잡이 qstat 에 없고, owner 파일과 그 잡의 .alive 가 STALE_AGE_S 넘게 그대로이며,
+    그 행이 owner 의 workers/<잡>.claims 에 있다 (worker_pool.sh dead_workers · next_task 의 조건)."""
+    alive = alive_job_ids()
+    if alive is None:
+        raise ValueError("qstat 을 읽지 못했다")
+    sub = submitted_jobs(qdir)
+    if not (alive & set(sub)):
+        raise ValueError(f"qstat 에 이 캠페인의 잡이 하나도 없다 (qstat {len(alive)}개) — qstat 결과를 믿지 않는다")
+    now = time.time(); out = set(); young = 0; untakeable = 0
+    wd = qdir / "workers"; claims_of: dict[str, set[str]] = {}
+    for x in sorted(claimed(qdir)):
+        o = qdir / "claims" / x / "owner"
+        try:
+            own = o.read_text().split()[0].split(".")[0]; mt = o.stat().st_mtime
+        except Exception:
+            continue
+        if own in alive:
+            continue
+        al = wd / f"{own}.alive"
+        try:
+            al_age = now - al.stat().st_mtime
+        except OSError:
+            untakeable += 1; continue                     # .alive 가 없으면 worker 의 죽은 목록에 오르지 않는다
+        if now - mt < STALE_AGE_S or al_age < STALE_AGE_S:
+            young += 1; continue
+        if own not in claims_of:
+            try:
+                claims_of[own] = set((wd / f"{own}.claims").read_text().split())
+            except OSError:
+                claims_of[own] = set()
+        if x not in claims_of[own]:
+            untakeable += 1; continue
+        out.add(x)
+    # 벽시계가 지났는데 아직 qstat 에 남은 잡 (끝나는 중): 그 잡의 행은 아직 세지 않았다
+    ending = 0
+    for j in alive & set(sub):
+        try:
+            reg = (wd / j).read_text()
+            dl = int(re.search(r"deadline=(\d+)", reg).group(1))
+        except Exception:
+            continue
+        if dl < now:
+            ending += 1
+    info = dict(alive=len(alive), orphans=len(out), young=young, untakeable=untakeable, ending=ending)
+    note = (f"qstat 잡 {len(alive)}개 · 주인 잡이 끝난 claim {len(out)}개"
+            + (f" · 주인이 끝난 지 {STALE_AGE_S // 60}분이 안 된 {young}개는 아직 세지 않음" if young else "")
+            + (f" · 넘겨받을 수 없는 claim {untakeable}개 (.alive 또는 .claims 기록 없음)" if untakeable else "")
+            + (f" · ⚠ 벽시계가 지났는데 qstat 에 남은 잡 {ending}개 (끝나는 중)" if ending else ""))
+    return out, note, info
+
+
+def orphan_mode_ready(qdir: Path, what: str) -> tuple[set[str], bool]:
+    """D1_TOPUP_ORPHANS=1 의 공통 관문: (주인 없는 claim, 진행해도 되는가). 막 죽은 claim 이나 끝나는 중인 잡이 있으면
+    일부만 세게 되므로 진행하지 않는다 — 15분쯤 뒤 같은 명령을 다시 친다."""
+    try:
+        orphans, note, info = orphan_claims(qdir)
+    except ValueError as e:
+        print(f"{what}: 하지 않는다 — {e}"); return set(), False
+    print("  " + note)
+    if info["young"] or info["ending"]:
+        print(f"{what}: 아직 하지 않는다 — 끝난 지 {STALE_AGE_S // 60}분이 안 된 잡이 있다. 15분쯤 뒤 같은 명령을 다시 칠 것"); return orphans, False
+    return orphans, True
+
+
 def cmd_topplan(a, cfg, qdir: Path) -> int:
     """세대 도중 보충 (main_submit.sh topup): 풀린 행 중 아직 아무도 잡지 않은 것 → gen/<세대>/topup.tsv (plan.tsv 와 같은 열).
-    long 목록 · SKL 목록 · long 전용 우선순위는 뺀다 (remaining). 이미 claim 된 행도 뺀다."""
+    long 목록 · SKL 목록 · long 전용 우선순위 · parked 는 뺀다 (remaining). 이미 claim 된 행도 뺀다.
+    구간마다 노드 = ⌈행 / 칸⌉. 환경변수 D1_TOPUP_MAX=N 이면 합을 N 으로 줄인다 (2026-10-06 사용자: 동시 실행 한도까지만):
+    구간 몫은 그 구간 대기 행의 예상 합 ÷ 칸 (노드시간)에 비례하고, 한 구간은 ⌈행 / 칸⌉ 을 넘지 않는다.
+    한 줄에 잡 하나씩, 구간을 그 비율대로 섞어 적는다 (submit_topup 은 파일을 거꾸로 읽는다) — 도중에 qsub 이 멈춰도 구간 비율이 같다."""
     run = cfg.get("run") or {}
     bands = run.get("bands") or [{"min": 0, "max": 999, "slots": 16}]
     nc = int(run.get("nc", 8))
     ld = LG.ledger_dir(cfg) if not a.ledger else Path(a.ledger)
     man = {r["job_id"]: r for r in csv.DictReader(open(a.manifest))}
     held = claimed(qdir)
+    orphans: set[str] = set()
+    orphan_mode = os.environ.get("D1_TOPUP_ORPHANS") == "1"
+    if orphan_mode:                                       # 주인 잡이 끝난 claim 도 센다 (새 worker 가 넘겨받는다)
+        orphans, ok = orphan_mode_ready(qdir, "보충 계획")
+        if not ok:
+            return 1
+        held = held - orphans
     rem = [t for t in remaining(cfg, qdir, Path(a.tasks), ld) if t["task_id"] not in held]
     gd = qdir / "gen" / str(a.gen); gd.mkdir(parents=True, exist_ok=True)
-    rows, total = [], 0
+    per = []
     for b in bands:
-        n = sum(1 for t in rem if b["min"] <= int(man[t["job_id"]]["n_heavy"]) <= b["max"])
-        w = math.ceil(n / b["slots"]) if n else 0
-        rows.append(f"{b['min']}\t{b['max']}\t{b['slots']}\t{nc}\t{n}\t{w}"); total += w
-    (gd / "topup.tsv.tmp").write_text("size_min\tsize_max\tslots\tnc\tn_tasks\tworkers\n" + "\n".join(rows) + "\n")
+        g = [t for t in rem if b["min"] <= int(man[t["job_id"]]["n_heavy"]) <= b["max"]]
+        n = len(g)
+        need = (sum(float(t.get("pred_h") or 0) for t in g) or n) / b["slots"]
+        per.append({**b, "n": n, "cap": math.ceil(n / b["slots"]) if n else 0, "need": need, "want": 0})
+    lim = os.environ.get("D1_TOPUP_MAX", "").strip()
+    if lim and not lim.isdigit():
+        print(f"보충 계획을 만들지 않는다: D1_TOPUP_MAX={lim!r} 는 0 이상의 정수가 아니다"); return 1
+    limit = int(lim) if lim else None
+    total = sum(p["cap"] for p in per)
+    if limit is not None:
+        total = min(total, limit)
+    W = sum(p["need"] for p in per if p["cap"]) or 1.0
+    seq = []
+    for k in range(1, total + 1):                       # 매번 (몫 × k − 이미 준 수) 가 가장 큰 구간 (같으면 큰 분자 구간)
+        i = max((j for j, p in enumerate(per) if p["want"] < p["cap"]), key=lambda j: (per[j]["need"] / W * k - per[j]["want"], j))
+        per[i]["want"] += 1; seq.append(i)
+    # 주인 없는 claim 보충의 잡은 크기 구간 이름을 따로 쓴다 (014 · 019 · 024 · 099). worker 는 이 값을 awk 숫자로 비교하므로 맡는 구간은
+    # 같고, '이 죽은 잡에서 넘겨받을 것 없음' 표시(workers/<잡>.cleared.<하한>-<상한>)만 따로 된다: 남은 시간이 짧은 예전 잡이 써 둔
+    # 표시가 새 48시간 잡의 인계를 막지 않게 (2026-10-07 검토에서 재현).
+    hi = (lambda v: f"0{v}") if orphan_mode else str
+    rows = [f"{per[i]['min']}\t{hi(per[i]['max'])}\t{per[i]['slots']}\t{nc}\t{per[i]['n']}\t1" for i in reversed(seq)]
+    (gd / "topup.tsv.tmp").write_text("size_min\tsize_max\tslots\tnc\tn_tasks\tworkers\n" + "".join(r + "\n" for r in rows))
     os.replace(gd / "topup.tsv.tmp", gd / "topup.tsv")
-    print(f"보충 계획 (세대 {a.gen}): 아직 아무도 잡지 않은 풀린 행 {len(rem):,}건 → 노드 {total}개")
-    for r in rows:
-        lo, hi, sl, _, n, w = r.split("\t")
-        if int(n):
-            print(f"  무거운 원자 {lo:>2}–{hi:<3} {int(n):>6,}건 · 노드 {int(w):>4} × 칸 {sl}")
+    n_orph = sum(1 for t in rem if t["task_id"] in orphans)
+    print(f"보충 계획 (세대 {a.gen}): 아직 아무도 잡지 않은 풀린 행 {len(rem):,}건"
+          + (f" (그중 주인 잡이 끝난 claim {n_orph:,}건)" if orphans else "") + f" → 노드 {total}개"
+          + (f" (D1_TOPUP_MAX={limit})" if limit is not None else ""))
+    for p in per:
+        if p["n"]:
+            print(f"  무거운 원자 {p['min']:>2}–{p['max']:<3} {p['n']:>6,}건 · 노드 {p['want']:>4} × 칸 {p['slots']}"
+                  + (f"  (행마다 한 칸이면 {p['cap']})" if p["want"] != p["cap"] else ""))
+    return 0
+
+
+def cmd_orphanrelease(a, cfg, qdir: Path) -> int:
+    """주인 잡이 끝난 claim 을 풀어 그 행을 아무도 잡지 않은 행으로 돌린다 (2026-10-08 사용자 허락).
+    worker 의 넘겨받기(인계)는 '넘겨받을 것 없음' 표시(workers/<잡>.cleared.<구간>)에 막힐 수 있다: 10/8 08:03-08:08 에 끝난 잡 288개 전부가
+    새 구간 이름으로도 표시되어 391행이 남았다. 풀린 행은 어느 칸이든 새 claim(mkdir)으로 잡고, run_task.sh 가 체크포인트(ts.tar · sp.tar)에서 이어 간다.
+    cycle close 가 하는 일을 이 행들에만 한다: 시도 기록에 끝 줄(closed_by=release), .packlock 정리, claim 폴더를 $Q/released/ 로 옮김.
+    worker 가 넘겨받을 때 쓰는 표식 폴더(claims/<T>.takeover.<owner>.<claim 시각>)를 먼저 만들어, 동시에 넘겨받는 worker 와 겹치지 않는다."""
+    orphans, ok = orphan_mode_ready(qdir, "claim 풀기")
+    if not ok:
+        return 1
+    rel = qdir / "released"; rel.mkdir(exist_ok=True)
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    jobs = qdir.parent / "jobs"
+    n_rel = n_skip = 0
+    for t in sorted(orphans):
+        c = qdir / "claims" / t
+        try:
+            own_full = (c / "owner").read_text().split()[0]; mt = int(c.stat().st_mtime); omt = int((c / "owner").stat().st_mtime)
+        except Exception:
+            n_skip += 1; continue
+        m = qdir / "claims" / f"{t}.takeover.{own_full}.{mt}"
+        try:
+            m.mkdir()
+        except OSError:
+            n_skip += 1; continue                         # 다른 worker 가 지금 넘겨받는 중
+        try:
+            own2 = (c / "owner").read_text().split()[0]
+            if own2 != own_full or int(c.stat().st_mtime) != mt or time.time() - (c / "owner").stat().st_mtime < STALE_AGE_S:
+                n_skip += 1; continue                     # 그 사이 바뀌었다
+            with open(qdir / "attempts" / t, "a") as f:
+                f.write(f"end gen={a.gen} job={own_full.split('.')[0]} t={omt} reason=killed closed_by=release\n")
+            if (jobs / t / ".packlock").exists():
+                shutil.rmtree(jobs / t / ".packlock", ignore_errors=True)
+            os.rename(c, rel / f"{t}.{stamp}")
+            n_rel += 1
+        except Exception as e:
+            print(f"  {t}: 풀지 못했다 ({e})"); n_skip += 1
+        finally:
+            try:
+                m.rmdir()
+            except OSError:
+                pass
+    print(f"claim 풀기: {n_rel}행을 아무도 잡지 않은 행으로 돌렸다 (건너뜀 {n_skip}) · 옮긴 claim 폴더 {rel}/<행>.{stamp}")
+    return 0
+
+
+def cmd_longrelease(a, cfg, qdir: Path) -> int:
+    """long 목록에서 아직 아무도 잡지 않은 행을 빼서 normal · SKL 풀도 잡을 수 있게 한다 (2026-10-08 사용자: 대기 행을 남은 잡에 모두 연결).
+    normal · SKL worker 는 long 목록 행을 건너뛰므로, long 칸이 다 찬 동안 그 행은 기다리기만 한다.
+    long/tasks.csv 는 그대로 둔다 — long 잡도 칸이 비면 계속 잡는다 (claim 이 하나뿐이라 두 번 돌지 않는다).
+    끝난 것 · 잡힌 것 · parked 는 목록에 남긴다. 바꾸기 전 목록은 log/long.list.bak_release_<시각> 으로 남긴다."""
+    ll = qdir / "long.list"
+    if not ll.is_file():
+        print("long 목록이 없다"); return 0
+    lst = [x.strip() for x in ll.read_text().split() if x.strip()]
+    fin = set()
+    for d in ("done", "failed", "parked"):
+        if (qdir / d).is_dir():
+            fin |= set(os.listdir(qdir / d))
+    held = claimed(qdir)
+    keep = [t for t in lst if t in fin or t in held]
+    back = [t for t in lst if t not in set(keep)]
+    if not back:
+        print(f"long 목록: 풀 행이 없다 (목록 {len(lst)}행 — 모두 끝났거나 잡혔거나 parked)"); return 0
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    (qdir / "log").mkdir(exist_ok=True)
+    shutil.copy2(ll, qdir / "log" / f"long.list.bak_release_{stamp}")
+    (qdir / "long.list.tmp").write_text("".join(t + "\n" for t in keep)); os.replace(qdir / "long.list.tmp", ll)
+    print(f"long 목록: {len(back)}행을 normal · SKL 도 잡을 수 있게 풀었다 (목록에 남긴 것 {len(keep)} — 끝났거나 잡혔거나 parked)"
+          f" · 바꾸기 전 목록 log/long.list.bak_release_{stamp}")
     return 0
 
 
 def cmd_sklreclaim(a, cfg, qdir: Path) -> int:
-    """SKL 잡이 시작하지 못할 때: SKL 목록에서 아직 아무도 잡지 않은 행을 빼서 normal 로 돌린다 (끝난 것 · 잡힌 것은 남긴다)."""
+    """SKL 잡이 시작하지 못할 때: SKL 목록에서 아직 아무도 잡지 않은 행을 빼서 normal 로 돌린다 (끝난 것 · 잡힌 것은 남긴다).
+    D1_TOPUP_ORPHANS=1 (2026-10-07): SKL 잡이 벽시계로 끝난 뒤 — 주인 잡이 끝난 claim 도 푼다 (normal worker 가 넘겨받는다).
+    parked 행은 목록에서 빠져도 parked 그대로다 (normal 풀은 parked 를 건너뛴다)."""
     sl = qdir / "skl.list"
     if not sl.is_file():
         print("SKL 목록이 없다"); return 0
@@ -276,7 +481,13 @@ def cmd_sklreclaim(a, cfg, qdir: Path) -> int:
     for d in ("done", "failed"):
         if (qdir / d).is_dir():
             fin |= set(os.listdir(qdir / d))
-    keep = [t for t in lst if t in fin or t in claimed(qdir)]
+    held = claimed(qdir)
+    if os.environ.get("D1_TOPUP_ORPHANS") == "1":
+        orphans, ok = orphan_mode_ready(qdir, "SKL 회수")
+        if not ok:
+            return 1
+        held = held - orphans
+    keep = [t for t in lst if t in fin or t in held]
     back = [t for t in lst if t not in set(keep)]
     (qdir / "skl.list.tmp").write_text("".join(t + "\n" for t in keep)); os.replace(qdir / "skl.list.tmp", sl)
     tf = qdir / "skl" / "tasks.csv"
@@ -694,7 +905,7 @@ def cmd_attempts(a, cfg, qdir: Path) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=("close", "plan", "longplan", "sklplan", "topplan", "sklreclaim", "attempts", "stale", "adopt-pilot"))
+    ap.add_argument("cmd", choices=("close", "plan", "longplan", "sklplan", "topplan", "sklreclaim", "longrelease", "orphanrelease", "attempts", "stale", "adopt-pilot"))
     ap.add_argument("task", nargs="*")
     ap.add_argument("--config", default=os.environ.get("D1P_CONFIG", str(HERE / "config_run.yaml")))
     ap.add_argument("--tasks", default=None, help="기본: config run.tasks_file (FIX1: tasks_m1.csv)")
@@ -722,7 +933,7 @@ def main() -> int:
         a.tasks = str(HERE / ((cfg.get("run") or {}).get("tasks_file") or "tasks.csv"))
     return {"close": cmd_close, "plan": cmd_plan, "longplan": cmd_longplan, "attempts": cmd_attempts,
             "stale": cmd_stale, "adopt-pilot": cmd_adopt_pilot, "sklplan": cmd_sklplan, "topplan": cmd_topplan,
-            "sklreclaim": cmd_sklreclaim}[a.cmd](a, cfg, qdir)
+            "sklreclaim": cmd_sklreclaim, "longrelease": cmd_longrelease, "orphanrelease": cmd_orphanrelease}[a.cmd](a, cfg, qdir)
 
 
 if __name__ == "__main__":

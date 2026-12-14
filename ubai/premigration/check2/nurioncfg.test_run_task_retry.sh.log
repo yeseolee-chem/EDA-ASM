@@ -1,0 +1,55 @@
+=== 1. ts: autodE 예외 + ORCA error termination → 1회 재실행 → 성공
+  [OK]   사슬 완료 (rc=0)
+  [OK]   .fail_ts → .retry1_ts
+  [OK]   ts 를 정확히 2번 돌림
+  [OK]   RETRIES.md 에 기록 (작업·사유·노드·조치)
+  [OK]   분류 ok
+=== 2. ts: autodE 예외인데 ORCA 출력은 정상 → 재실행 안 함 → pipeline
+  [OK]   rc=0 (기록된 실패 — 사슬 끝)
+  [OK]   재실행 없음
+  [OK]   분류 pipeline
+=== 3. ts: 재실행도 실패 → infra_fail, rc=1
+  [OK]   rc=1 (worker 가 failed 로 센다)
+  [OK]   .retry1_ts + .fail_ts
+  [OK]   분류 infra_fail
+=== 4. sp: 실패 → 1회 재실행 → 성공
+  [OK]   사슬 완료
+  [OK]   sp 2번 · .retry1_sp
+=== 5. sp: 두 번 실패 → infra_fail, rc=1
+  [OK]   rc=1
+  [OK]   분류 infra_fail
+=== 6. ts: TS 없음 → 재실행 안 함, rc=0, no_ts
+  [OK]   rc=0 · 재실행 없음
+  [OK]   분류 no_ts (TS 트리에 비정상 ORCA 없음)
+=== 7. ts: TS 없음 + TS 트리에 비정상 ORCA → engine_abnormal
+  [OK]   분류 engine_abnormal
+=== 8. 이미 끝난 사슬 다시 부르기 → 아무것도 안 돌리고 rc=0
+  [OK]   재호출 0
+=== 9. 아직 안 끝난 행의 분류
+  [OK]   claim 있음 → running
+  [OK]   큐 정보 없음(파일럿) → running
+  [OK]   폴더 없음 → pending
+  [OK]   rc≠0 + 표시 없음 → pipeline
+=== 10. ts: 재실행이 과학적 실패(TS 없음)로 끝남 → rc=0 (§9.3: 기록된 실패)
+  [OK]   rc=0 (worker 가 done 으로 적고 정리한다)
+  [OK]   .retry1_ts + .fail_ts(TS 없음)
+  [OK]   분류 engine_abnormal (첫 시도의 비정상 ORCA 출력이 TS 트리에 남아 있다 — §10.2)
+=== 11. 실패를 쓰고 §9.3 판정 전에 끊김 → 다시 들어오면 재실행한다
+  [OK]   재진입에서 재실행 → 사슬 완료
+  [OK]   RETRIES.md 기록
+=== 12. 재실행 도중 끊김(.retry1 만 있음) → 다시 돌린 결과가 또 인프라 실패면 rc=1
+  [OK]   rc=1 (infra_fail)
+  [OK]   세 번째 시도 없음
+=== 13. sp 시간이 timing.tsv 에 남는다
+  [OK]   sp 줄 있음
+  [OK]   재실행한 sp 는 두 줄
+=== 14. 거두어 간 반응(harvested.list) → rc=4, 아무것도 안 돌림
+  [OK]   rc=4 · 폴더도 만들지 않음
+=== 15. 정리된 반응인데 단계 표시가 빠짐 → rc=4, 돌리지 않음
+  [OK]   rc=4 · ts 를 돌리지 않음
+=== 16. 코어 수가 cpus_per_task 와 다르면 → rc=1, 표식 없음 (SPEC_D1_FIX1 §2)
+  [OK]   rc=1 · cores mismatch
+  [OK]   표식·파일 없음
+  [OK]   값이 없어도 rc=1
+
+=== 결과: 통과 37 · 실패 0 ===

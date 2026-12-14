@@ -1,0 +1,133 @@
+=== A·H. worker 3개 × 칸 4개, 작업 40건, 도중에 worker 하나를 잡째로 kill -9 ===
+  (6초 뒤 worker 102 의 세션 전체를 kill -9, qstat 목록에서도 뺐다)
+  [OK]   세대 안에서 남은 claim 은 주인 없는 것뿐 (0 개 중 주인 없음 0)
+  [FAIL] 40건 모두 끝남 (done 23 + failed 1)  ([ 24 -eq 40 ])
+  [OK]   done 과 failed 에 동시에 있는 작업 0
+  [FAIL] rc≠0 작업 2건만 failed  ([ 1 -eq 2 ] && [ -e /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/queue/failed/T00009 ] && [ -e /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/queue/failed/T00027 ])
+  [OK]   남은 claim 0
+  [OK]   같은 반응 중복 실행 0
+  [FAIL] 죽은 worker 의 claim 을 넘겨받음 (stale claim 인계)  (grep -q 'stale claim 인계' /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/queue/log/worker.101.log /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/queue/log/worker.103.log)
+  [FAIL] 넘겨받은 반응의 시도 기록에 reason=dead_owner  (grep -lq 'reason=dead_owner' /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/queue/attempts/T* 2>/dev/null)
+  [FAIL] 끝난 38건 모두 정리됨 (.packed 0)  ([ 0 -eq 38 ])
+  [FAIL] gbw 남은 것 0  ([ $(find /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/jobs -name '*.gbw' | wc -l) -eq 0 ])
+  [OK]   rc≠0 작업은 정리하지 않음 (T00009)
+  [FAIL] 중간 점검 4회 (10·20·30·40) · INTERIM_1..4  ([ $(ls /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/queue/interim/[0-9]*.done 2>/dev/null | wc -l) -eq 4 ] && [ -f /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/results/INTERIM_4.md ])
+  [FAIL] 거짓 STOP 없음 (pipeline 2건 < 3)  ([ ! -f /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/queue/STOP ])
+  [OK]   worker 로그가 $Q/log 에 바로 쓰임
+  [OK]   정상 종료한 worker 는 하트비트를 지우고 .end 를 남김
+  [OK]   실제 큐는 그대로
+  [FAIL] FIX1 §8 초기 점검(early10)을 worker 가 한 번 돌렸고 STOP 없음  ([ -f /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/queue/interim/early10.done ] && [ -f /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/results/INITIAL_10.md ] && ! grep -q '초기 점검' /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/queue/STOP 2>/dev/null)
+
+=== C. 동시 진행 상한 3 ===
+  [FAIL] 40건 모두 끝남  ([ $(( $(count /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/queue/done) + $(count /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/queue/failed) )) -eq 40 ])
+  [OK]   동시에 돈 작업의 최대 3 ≤ 3 (엄격)
+  [OK]   상한 때문에 기다린 기록이 있음 (상한이 실제로 묶었다)
+
+=== C2. 죽은 worker 의 claim 3개가 상한 3을 다 채움 → 새 worker 가 넘겨받음 ===
+  [FAIL] 40건 모두 끝남 (예전 판은 상한에 막혀 0건)  ([ $(count /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/queue/done) -eq 40 ])
+  [OK]   죽은 claim 3개를 넘겨받음
+  [OK]   상한 3 은 지킴
+
+=== D. 쿼터 문턱 ===
+  [OK]   파일 90% 일 때 claim 0
+  [OK]   대기 사유에 계산이 보임 (all 세대: 사용량 + 새 반응 몫)
+  [OK]   50% 로 내리면 진행
+  [OK]   lfs 가 안 되고 quota.txt 도 없으면 claim 0 (안전한 쪽)
+  [OK]   로그인 노드가 적어 둔 quota.txt 로 진행
+
+=== D2. all 세대는 진행 중 반응의 몫을 두 번 세지 않는다 (limited 세대는 그대로 보수적) ===
+  [OK]   all: 파일 80% · 몫 2000 이어도 칸 4개 모두 잡음 (예전 식이면 2개)
+  [OK]   limited: 진행 중 반응 몫까지 더해 2개만
+
+=== E. STOP ===
+  [OK]   STOP 이면 claim 0
+
+=== E2. STOP_NOW — 도는 계산을 멈추고 claim 은 남긴다 ===
+  [OK]   멈추기 전에 돌던 것이 있었다 (4)
+  [OK]   멈춘 반응은 끝나지 않음 (end 기록 0)
+  [OK]   claim 은 남김 (4 개)
+  [OK]   done·failed 0
+  [OK]   시도 기록에 reason=stop
+  [OK]   반응 프로세스가 남지 않음
+
+=== F. 세대 교대: 세대 1 을 벽시계처럼 통째로 죽임 → close → 세대 2 ===
+tests/test_worker_pool.sh: line 133: 3653167 Killed                  env "$@" CONFIG="$T/config.yaml" TASKS="$T/tasks.csv" MANIFEST="$RUN_DIR/d1_manifest.csv" RUN_TASK="$T/bin/fake_run_task.sh" PACK="$PACKER" VERIFY_PY="$T/bin/fake_verify.py" QSTAT="$T/bin/qstat" LFS="${LFS_BIN:-$T/bin/lfs}" D1_PY=python3 RESULTS_DIR="${RESULTS:-$T/results}" SLOTS=${SLOTS:-4} NC=${NC:-1} WALL_H=48 GEN=${GEN:-1} SAFETY_H=0 HEARTBEAT_S=1 QUOTA_WAIT_S=1 QUOTA_CACHE_S=1 WATCH_S=1 IDLE_WAIT_S=1 KILL_GRACE_S=1 SLOT_STAGGER_S=0.3 INTERIM_FIRST=10 INTERIM_EVERY=10 INTERIM_LOCK_STALE_S=15 INTERIM_POLL_S=1 PROGRESS_EVERY_S=1 setsid bash -c 'echo $$ > "$1"; exec bash "$2"' _ "$T/pid_$n" "$WORKER"
+tests/test_worker_pool.sh: line 133: 3653265 Killed                  env "$@" CONFIG="$T/config.yaml" TASKS="$T/tasks.csv" MANIFEST="$RUN_DIR/d1_manifest.csv" RUN_TASK="$T/bin/fake_run_task.sh" PACK="$PACKER" VERIFY_PY="$T/bin/fake_verify.py" QSTAT="$T/bin/qstat" LFS="${LFS_BIN:-$T/bin/lfs}" D1_PY=python3 RESULTS_DIR="${RESULTS:-$T/results}" SLOTS=${SLOTS:-4} NC=${NC:-1} WALL_H=48 GEN=${GEN:-1} SAFETY_H=0 HEARTBEAT_S=1 QUOTA_WAIT_S=1 QUOTA_CACHE_S=1 WATCH_S=1 IDLE_WAIT_S=1 KILL_GRACE_S=1 SLOT_STAGGER_S=0.3 INTERIM_FIRST=10 INTERIM_EVERY=10 INTERIM_LOCK_STALE_S=15 INTERIM_POLL_S=1 PROGRESS_EVERY_S=1 setsid bash -c 'echo $$ > "$1"; exec bash "$2"' _ "$T/pid_$n" "$WORKER"
+  [OK]   세대 1 이 잘렸을 때 claim 이 남음 (8)
+  [OK]   close: claim 을 모두 지움
+  [OK]   close: 잘린 반응마다 시도 기록 reason=killed
+  [OK]   close: worker 등록부를 gen/1/workers.tsv 로 요약하고 지움
+  [FAIL] 세대 2 가 40건 모두 끝냄  ([ $(count /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/queue/done) -eq 40 ])
+  [OK]   중복 실행 0
+  [OK]   잘린 반응을 이어 감 (resume 기록)
+
+=== F2. 진전 없이 두 세대 연달아 잘린 반응 → parked ===
+tests/test_worker_pool.sh: line 133: 3658804 Killed                  env "$@" CONFIG="$T/config.yaml" TASKS="$T/tasks.csv" MANIFEST="$RUN_DIR/d1_manifest.csv" RUN_TASK="$T/bin/fake_run_task.sh" PACK="$PACKER" VERIFY_PY="$T/bin/fake_verify.py" QSTAT="$T/bin/qstat" LFS="${LFS_BIN:-$T/bin/lfs}" D1_PY=python3 RESULTS_DIR="${RESULTS:-$T/results}" SLOTS=${SLOTS:-4} NC=${NC:-1} WALL_H=48 GEN=${GEN:-1} SAFETY_H=0 HEARTBEAT_S=1 QUOTA_WAIT_S=1 QUOTA_CACHE_S=1 WATCH_S=1 IDLE_WAIT_S=1 KILL_GRACE_S=1 SLOT_STAGGER_S=0.3 INTERIM_FIRST=10 INTERIM_EVERY=10 INTERIM_LOCK_STALE_S=15 INTERIM_POLL_S=1 PROGRESS_EVERY_S=1 setsid bash -c 'echo $$ > "$1"; exec bash "$2"' _ "$T/pid_$n" "$WORKER"
+tests/test_worker_pool.sh: line 133: 3659352 Killed                  env "$@" CONFIG="$T/config.yaml" TASKS="$T/tasks.csv" MANIFEST="$RUN_DIR/d1_manifest.csv" RUN_TASK="$T/bin/fake_run_task.sh" PACK="$PACKER" VERIFY_PY="$T/bin/fake_verify.py" QSTAT="$T/bin/qstat" LFS="${LFS_BIN:-$T/bin/lfs}" D1_PY=python3 RESULTS_DIR="${RESULTS:-$T/results}" SLOTS=${SLOTS:-4} NC=${NC:-1} WALL_H=48 GEN=${GEN:-1} SAFETY_H=0 HEARTBEAT_S=1 QUOTA_WAIT_S=1 QUOTA_CACHE_S=1 WATCH_S=1 IDLE_WAIT_S=1 KILL_GRACE_S=1 SLOT_STAGGER_S=0.3 INTERIM_FIRST=10 INTERIM_EVERY=10 INTERIM_LOCK_STALE_S=15 INTERIM_POLL_S=1 PROGRESS_EVERY_S=1 setsid bash -c 'echo $$ > "$1"; exec bash "$2"' _ "$T/pid_$n" "$WORKER"
+  [OK]   두 번 잘린 hang 반응이 parked
+  [OK]   한 번만 잘린 반응은 parked 아님
+  [OK]   parked 사유: 진전 없이 2번 잘림
+tests/test_worker_pool.sh: line 133: 3659960 Killed                  env "$@" CONFIG="$T/config.yaml" TASKS="$T/tasks.csv" MANIFEST="$RUN_DIR/d1_manifest.csv" RUN_TASK="$T/bin/fake_run_task.sh" PACK="$PACKER" VERIFY_PY="$T/bin/fake_verify.py" QSTAT="$T/bin/qstat" LFS="${LFS_BIN:-$T/bin/lfs}" D1_PY=python3 RESULTS_DIR="${RESULTS:-$T/results}" SLOTS=${SLOTS:-4} NC=${NC:-1} WALL_H=48 GEN=${GEN:-1} SAFETY_H=0 HEARTBEAT_S=1 QUOTA_WAIT_S=1 QUOTA_CACHE_S=1 WATCH_S=1 IDLE_WAIT_S=1 KILL_GRACE_S=1 SLOT_STAGGER_S=0.3 INTERIM_FIRST=10 INTERIM_EVERY=10 INTERIM_LOCK_STALE_S=15 INTERIM_POLL_S=1 PROGRESS_EVERY_S=1 setsid bash -c 'echo $$ > "$1"; exec bash "$2"' _ "$T/pid_$n" "$WORKER"
+  [OK]   세대 3 은 parked 반응을 잡지 않음
+  [OK]   attempts 명령이 시도 2번 · 진전 없음을 보여 줌
+
+=== G. rc≠0 만 나는 노드 ===
+  [OK]   노드 차단: failed 가 3~6건에서 멈춤 (6)
+  [OK]   badnode 기록
+
+=== H2. 같은 사유 pipeline 3건 → 중간 점검이 STOP (+ STOP_NOW) ===
+  [FAIL] STOP 이 생김 (pipeline)  ([ -f /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/queue/STOP ] && grep -q 'pipeline' /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/queue/STOP)
+  [OK]   STOP_NOW 는 없음 (config run.interim_stop_kills: false — §9.4 대로 도는 계산은 끝까지)
+
+=== I. 중간 점검이 실패하면 → done 으로 적지 않음, 3번 실패하면 STOP ===
+  [OK]   10.done 없음 (실패를 통과로 적지 않음)
+  [OK]   실패 횟수 기록 ≥ 3
+  [OK]   STOP: 중간 점검 실패
+  [OK]   잠금이 남지 않음
+
+=== J. 거두기 ===
+  [OK]   dry-run 은 아무것도 지우지 않음
+  [OK]   rc=0
+  [FAIL] 묶음 3개 (18 건 ÷ 15)  ([ 0 -eq 3 ])
+sha256sum: '*.sha256': No such file or directory
+  [FAIL] sha256sum -c 통과  (( cd /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/outbox && for f in *.sha256; do sha256sum -c --quiet $f || exit 1; done ))
+tests/test_worker_pool.sh: line 34: /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/ledger/harvested.tsv: No such file or directory
+  [FAIL] 장부: 거둔 반응 18 줄 · 묶음 3줄  ([ $(( $(wc -l < /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/ledger/harvested.tsv) - 1 )) -eq 18 ] && [ $(( $(wc -l < /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/ledger/bundles.tsv) - 1 )) -eq 3 ])
+ls: cannot access '/tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/ledger/summary/*.small.tar': No such file or directory
+  [FAIL] 요약 묶음 3개 (/home01 에 둘 것)  ([ $(ls /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/ledger/summary/*.small.tar | wc -l) -eq 3 ])
+  [FAIL] 거둔 반응의 원본·로그·시도 기록은 지움, 실패한 것은 남김  ([ $(ls /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/jobs | wc -l) -eq 1 ] && [ -d /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/jobs/T00009 ] && [ ! -e /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/queue/log/T00001.log ] && [ ! -e /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/queue/attempts/T00001 ])
+  [FAIL] harvested.list 에 18 개  ([ $(sort -u /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/queue/harvested.list | wc -l) -eq 18 ])
+ls: cannot access '/tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/outbox/*.tar': No such file or directory
+tar: : Cannot open: No such file or directory
+tar: Error is not recoverable: exiting now
+  [FAIL] 묶음 안에 archive.tgz · label.json · 반응 로그가 다 있음  (grep -qx 'jobs/T00001/archive.tgz' /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/b1.list && grep -qx 'jobs/T00001/label.json' /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/b1.list && grep -qx 'logs/T00001.log' /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/b1.list)
+grep: /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/ledger/harvested.tsv: No such file or directory
+  [FAIL] TS 없음 반응은 no_ts 로 장부에  (grep -P '^T00004\t' /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/ledger/harvested.tsv | grep -q no_ts)
+ls: cannot access '/tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/outbox/*.tar': No such file or directory
+  [FAIL] 두 번째 거두기는 거둘 것 0  (grep -q '거둘 반응 0건' /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/h2.log && [ $(ls /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/outbox/*.tar | wc -l) -eq 3 ])
+  [OK]   done 표시가 지워져도 거둔 반응은 다시 돌리지 않음 (harvested.list)
+ls: cannot access '/tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/outbox/*.tar': No such file or directory
+cp: cannot stat '': No such file or directory
+  [FAIL] 복구: 장부에 없는 묶음을 지움  ([ ! -e /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/outbox/d1_19990101_g01_999.tar ] && grep -q '장부에 없는 묶음' /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/h3.log)
+  [FAIL] 복구: 장부에 있는데 남은 원본을 지움  ([ ! -e /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/jobs/T00001 ] && grep -q '원본만 지운다' /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/h3.log)
+  [OK]   살아 있는 worker 하트비트가 있으면 거두지 않음 (rc=2)
+  [OK]   --final: 장부의 요약으로 집계 (rc=0)
+  [FAIL] --final: 거둔 반응의 분류가 d1_status.csv 에 (harvested 열)  ([ $(python3 -c "import csv; print(sum(1 for r in csv.DictReader(open('/tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/final/d1_status.csv')) if r['harvested']))") -eq 18 ])
+  [OK]   --final: 라벨 17건 (TS 없음 1건 제외)
+
+=== L. FIX1 §2 · §9: 코어 수가 다르면 돌지 않음 · 우선순위 상한 ===
+  [OK]   NC=2 ≠ cpus_per_task 1 → claim 0 · 'cores mismatch'
+  [OK]   max_priority=1 → 우선순위 1 인 10건만 돌림
+  [OK]     우선순위 2 는 claim 도 하지 않음
+  [FAIL] max_priority=2 로 풀면 나머지 30건도 돌림  ([ $(( $(count /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/queue/done) + $(count /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/queue/failed) )) -eq 40 ])
+
+=== K. long 풀: normal 은 long 목록·parked 를 건너뛰고, long 은 그 목록만 (parked 포함) ===
+  [OK]   normal worker 는 long 목록 4건 · parked 1건을 돌리지 않음
+  [FAIL] normal worker 는 나머지 35건을 끝냄  ([ $(count /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/queue/done) -eq 35 ])
+  [OK]   worker 등록부에 pool=normal
+  [FAIL] long worker 가 long 목록 4건 + parked 1건을 끝냄  ([ 0 -eq 5 ] && [ $(count /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213/scratch/queue/done) -eq 40 ])
+  [OK]   long worker 등록부에 pool=long
+  [OK]   중복 실행 0
+
+=== 결과: 통과 57 · 실패 28 ===
+시험 폴더를 남겨 둔다: /tmp/d1chk.yeseo1ee.1007792/d1_pooltest.3634213
