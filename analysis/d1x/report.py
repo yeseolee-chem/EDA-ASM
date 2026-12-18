@@ -111,6 +111,14 @@ def main():
                [[d, f"{plan['N_d'][d]:,}", plan["n_d"][d], plan["t_d"][d], plan["cap_d"][d],
                  sum(1 for e in topup if e.get("dipoles", {}).get(d, {}).get("k", 0) > 0), subd[d], okd[d],
                  max(0, plan["t_d"][d] - okd[d])] for d in C.DIPOLE_INDEX])
+    ts_p = HERE / "surrogate" / "results" / "T_skipped.csv"     # docs/specs/D1XS.md 7 (D-33)
+    if ts_p.is_file():
+        ts = list(csv.DictReader(open(ts_p)))
+        L += ["", "**D-33: 보충 생략.** 사용자 결정(2026-12-17)으로 Phase T(5-3 보충)를 하지 않았다. 표본은 첫 제출 350행뿐이다. "
+                  "아래 k_d는 5-3 규칙이었다면 냈을 보충 행 수다 (`analysis/d1x/surrogate/results/T_skipped.csv`).", ""]
+        L += table(["쌍극자", "n_d", "끝남", "ok_d", "t_d", "ok 비율", "부족분", "k_d (내지 않음)"],
+                   [[r["dipole"], r["n_d"], r["finished_d"], r["ok_d"], r["t_d"], r["ok_ratio"], r["shortfall"], r["k_d"]]
+                    for r in ts])
     # 4
     L += ["", "## 4. 분류", ""]
     c = Counter(r["class"] for r in st)
