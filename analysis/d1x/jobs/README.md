@@ -15,6 +15,8 @@ ts → stereo → ref → inputs → sp → label; path edits only, see `results
 | `fill_excl.slurm` | no (D-27) | `submit.sh fill` with `--exclude=$EXCL` (default n116, /tmp < TMP_MIN_GB) and `W_RUN` from env |
 | `resume_after.slurm` | no (D-28) | waits on a compute node until no `*abl*` job is queued, lifts the abl-pause STOP, runs fill_excl |
 | `cycle.slurm` | no (D-29) | unattended refill: queues its own next run (`--begin=now+1hour`), then fill_excl W_RUN=10; stops at 0 rows left or `work/M/CYCLE_STOP` |
+| `wallguard.slurm` | no (D-30b) | every 20 s: a `$Q/failed` mark left by a worker's 48 h wall (rows in `TXS`) is moved aside (D-30) so the next worker resumes the row; undoes a premature LABELS_DONE and re-queues the cycle if none is queued |
+| `stop_row.slurm` | no (D-30c) | user stop of one running row (`TX`): CYCLE_STOP, cancel guard / waiter / cycle / workers, `$Q/failed/<TX>` = user_stop (class `pipeline`), claim removed, LABELS_DONE |
 
 Worker env/sbatch options are identical in `submit.sh` and `fill_excl.slurm`
 (`SLOTS=1 NC=8 WALL_H=48 SPEED=4 QUOTA_KB_FRAC=0.9333 TMP_MIN_GB=20 INTERIM_FIRST=50 INTERIM_EVERY=100`,
