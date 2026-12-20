@@ -104,8 +104,11 @@ def cmd_install() -> int:
         write_tasks([])
     if not (W.RES / "E_tasks_sha.json").is_file():          # cmd_check needs it before the first append (D-23)
         W.write_json(W.RES / "E_tasks_sha.json", dict(rows=len(read_tasks()), sha256=W.sha256(RUN / "d1x_tasks.csv")))
+    q = W.WD / "scratch" / "queue"                           # the worker reads these two (D1X sample.py install; D-26)
+    W.write_atomic(q / "n_heavy.tsv", "".join(f"{j}\t{h}\n" for j, h in zip(man.job_id, man.n_heavy)))
+    W.write_atomic(q / "max_inflight", "10\n")
     rep = dict(manifest_rows=len(man), manifest_sha256=W.sha256(RUN / "d1x_manifest.csv"),
-               tasks_rows=len(read_tasks()))
+               tasks_rows=len(read_tasks()), queue_n_heavy_rows=len(man), queue_max_inflight=10)
     W.write_json(W.RES / "E_install.json", rep)
     print(json.dumps(rep))
     return 0
