@@ -102,6 +102,8 @@ def cmd_install() -> int:
     W.write_csv(RUN / "d1x_manifest.csv", man)
     if not (RUN / "d1x_tasks.csv").is_file():
         write_tasks([])
+    if not (W.RES / "E_tasks_sha.json").is_file():          # cmd_check needs it before the first append (D-23)
+        W.write_json(W.RES / "E_tasks_sha.json", dict(rows=len(read_tasks()), sha256=W.sha256(RUN / "d1x_tasks.csv")))
     rep = dict(manifest_rows=len(man), manifest_sha256=W.sha256(RUN / "d1x_manifest.csv"),
                tasks_rows=len(read_tasks()))
     W.write_json(W.RES / "E_install.json", rep)
