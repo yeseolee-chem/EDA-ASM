@@ -26,15 +26,17 @@ fails gives m = -1, one that holds adds no margin; pass = every m >= 0):
 Model screen (Phase D): values from the deployed model, pair (X Y, ref Y) of the same row, one prediction per seed
 network. Dominance from the ensemble: absolute barrier of a grid TS = mean over its axis anchors j of
 (DFT barrier_j + y^_barrier(i, j)). Plausible labels of a row = labels within DOM_WINDOW of the lowest label at some
-X (labels with no anchor estimate count as plausible). Pathway switch = the lowest label changes along X (flag; such a
-bundle is left out of the ranking). Every plausible label combination must pass. Bundle (Y0, YI) margin per seed =
-min over all conditions and combinations; a bundle passes if >= SEED_PASS of the 5 seeds pass; ranking key = (passes,
-second-smallest seed margin). G1 list = the first N_Y0 distinct Y0 in ranking order (round 1) and the next N_Y0
-(round 2); for each Y0 the first N_YI YI of its bundles. A label row with fewer than 9 of the 10 X makes the bundle
-"incomplete" (left out of the ranking).
-DFT gates (Phase E): dominant label L* = the label with the lowest DFT barrier at the most X; the row fails
-("pathway switch") if another ok label is lower than L* at an X where L* is ok, and ("incomplete") if L* is ok at
-fewer than 9 of the 10 X. G1 fixes s* from the DFT Set 0 row.
+X (labels with no anchor estimate count as plausible). Pathway switch (D-24) = the dominant label L* (lowest at the most
+X, ties: lower mean) lies more than DOM_WINDOW above the lowest label at some X (flag; such a bundle is left out of the
+ranking); any change of the lowest label is reported as switch_any. Every plausible label combination must pass. Bundle
+(Y0, YI) margin per seed = min over all conditions and combinations; a bundle passes if >= SEED_PASS of the 5 seeds
+pass; ranking key = (passes, second-smallest seed margin, then (D-27) m2_nosign = the same over the non-sign margins).
+G1 list = the first N_Y0 distinct Y0 in ranking order (round 1) and the next N_Y0 (round 2); for each Y0 the first N_YI
+YI of its bundles. A label row with fewer than 9 of the 10 X makes the bundle "incomplete" (left out of the ranking).
+DFT gates (Phase E, D-28): the row value at each X is the Boltzmann sum over the ok labels (as G3 / G4 and the measured
+total k), channels Boltzmann-weighted; an X counts if L* is ok there and the estimated share of missing labels is
+<= MISS_MAX; the row fails ("regio switch") if the major regio changes along X and ("incomplete") if fewer than 9 X
+count. G1 fixes s* from the DFT Set 0 row.
 """
 from __future__ import annotations
 
@@ -58,6 +60,7 @@ import wl_common as W  # noqa: E402
 CH = ("strain", "inter", "solv", "barrier")
 CH3 = ("strain", "inter", "solv")
 MIN_POINTS = 9
+MISS_MAX = 0.10   # D-28: estimated share of missing labels; barrier bias -RT ln(1 - 0.1) = 0.062 = TAU_S / 4
 
 
 # ------------------------------------------------------------------ fits
@@ -330,36 +333,73 @@ def figure_top(R_ens, y0s, sig):
 
 # ------------------------------------------------------------------ DFT gates (Phase E)
 def dft_rows(lab: pd.DataFrame, sig: dict):
-    """label-level 3-channel table -> {(core, Y): (row DataFrame of the dominant label or None, reason, details)}.
+    """label-level 3-channel table -> {(core, Y): (row DataFrame or None, reason, details)}  (D-28).
 
-    Dominant label L* = the label that is lowest at the most X (ties: lower mean barrier). The row = L*'s ok points;
-    fail "pathway switch" if at some X where L* is ok another ok label is lower; fail "incomplete" if L* is ok at fewer
-    than MIN_POINTS of the 10 X. An X where L* failed but another label is ok is listed (x_without_dominant)."""
+    Row value at each X = Boltzmann sum over the ok labels of that X, the same reaction value as precise.py (G3, G4) and
+    experiment.py (total k): w_l = exp(-B_l/RT) / sum_l exp(-B_l/RT), barrier = -RT ln sum_l exp(-B_l/RT),
+    c = sum_l w_l c_l (c = strain, inter, solv), T = W.T_K.
+    Dominant label L* = the label that is lowest at the most X (ties: lower mean barrier); an X counts only if L* is ok
+    there and the estimated share of the missing labels is <= MISS_MAX. Missing label m at X = ok at another X of the row,
+    not ok here; its barrier is estimated as B_L*(X) + median over the X where both are ok of (B_m - B_L*); a missing
+    label that is never ok together with L* makes the X not count. Fail "regio switch" if the major regio (largest sum of
+    w over the labels of one regio) differs between the counted X (= the G4 rule); fail "incomplete" if fewer than
+    MIN_POINTS X count."""
+    rt = W.rt()
     out = {}
     ok = lab[lab.status == "ok"].copy()
-    for (core, y), _ in lab.groupby(["core", "R2"]):
+    for (core, y), gall in lab.groupby(["core", "R2"]):
         gk = ok[(ok.core == core) & (ok.R2 == y)]
+        info = dict(labels_never_ok=sorted(set(gall.label) - set(gk.label)))
         if not len(gk):
-            out[(core, y)] = (None, "incomplete: no ok label", {})
+            out[(core, y)] = (None, "incomplete: no ok label", info)
             continue
         low = gk.loc[gk.groupby("R1").barrier.idxmin()]
         cnt = low.label.value_counts()
         top = [l for l in cnt.index if cnt[l] == cnt.max()]
         lstar = min(top, key=lambda l: gk[gk.label == l].barrier.mean())
-        pts = gk[gk.label == lstar]
-        gap = {x: float(sorted(gx.barrier)[1] - sorted(gx.barrier)[0]) if len(gx) > 1 else None for x, gx in gk.groupby("R1")}
-        sw = {x: l for x, l in zip(low.R1, low.label) if l != lstar and x in set(pts.R1)}
-        info = dict(label=lstar, gap_to_second=gap, x_without_dominant=sorted(set(gk.R1) - set(pts.R1)),
-                    x_without_any=sorted(set(W.X_LABELS) - set(gk.R1)))
-        if sw:
-            out[(core, y)] = (None, f"pathway switch: lower label at {sw} than {lstar}", info)
+        piv = gk.pivot_table(index="R1", columns="label", values="barrier", aggfunc="first")
+        off = {m: float((piv[m] - piv[lstar]).dropna().median()) if (piv[m] - piv[lstar]).notna().any() else None
+               for m in piv.columns if m != lstar}
+        recs, shares, miss_share, dropped = [], {}, {}, {}
+        for x, gx in gk.groupby("R1"):
+            if lstar not in set(gx.label):
+                continue
+            b = gx.barrier.to_numpy(float)
+            m0 = b.min()
+            z = np.exp(-(b - m0) / rt)
+            missing = sorted(set(gk.label) - set(gx.label))
+            if any(off[m] is None for m in missing):
+                dropped[x] = f"missing {missing}, no estimate"
+                continue
+            bl = float(gx.loc[gx.label == lstar, "barrier"].iloc[0])
+            zm = sum(math.exp(-(bl + off[m] - m0) / rt) for m in missing)
+            f = zm / (z.sum() + zm)
+            miss_share[x] = round(f, 4)
+            if f > MISS_MAX:
+                dropped[x] = f"missing {missing}, estimated share {f:.3f}"
+                continue
+            w = z / z.sum()
+            rec = dict(X=x, barrier=float(m0 - rt * math.log(z.sum())))
+            for c in CH3:
+                rec[c] = float((w * gx[c].to_numpy(float)).sum())
+            reg = pd.Series(w, index=[l.split("_")[0] for l in gx.label]).groupby(level=0).sum()
+            rec["major_regio"], rec["major_regio_share"] = str(reg.idxmax()), float(reg.max())
+            recs.append(rec)
+            shares[x] = {l: round(float(v), 4) for l, v in zip(gx.label, w)}
+        regs = sorted({r["major_regio"] for r in recs})
+        info.update(label=lstar, label_shares=shares, missing_share=miss_share, x_dropped=dropped,
+                    x_without_dominant=sorted(set(gk.R1) - set(gk[gk.label == lstar].R1)),
+                    x_without_any=sorted(set(W.X_LABELS) - set(gk.R1)), major_regio=regs,
+                    min_major_regio_share=min((r["major_regio_share"] for r in recs), default=None))
+        if len(regs) > 1:
+            out[(core, y)] = (None, f"regio switch: major regio {regs}", info)
             continue
-        if len(pts) < MIN_POINTS:
-            out[(core, y)] = (None, f"incomplete: {lstar} ok at {len(pts)} of 10 X", info)
+        if len(recs) < MIN_POINTS:
+            out[(core, y)] = (None, f"incomplete: {len(recs)} of 10 X count (L* {lstar})", info)
             continue
-        row = pts[["R1", *CH]].rename(columns={"R1": "X"}).copy()
+        row = pd.DataFrame(recs)[["X", *CH]]
         row["sigma"] = row.X.map(sig)
-        out[(core, y)] = (row.sort_values("sigma"), "", info)
+        out[(core, y)] = (row.sort_values("sigma").reset_index(drop=True), "", info)
     return out
 
 
@@ -474,7 +514,53 @@ def cmd_selftest() -> int:
         r0b[c] = r0b[c] + 7.3
     if abs(set0(r0b, grid=grid)["shape"]["inter"]["K"] - a["shape"]["inter"]["K"]) > 1e-9:
         fails.append("offset changes K")
-    # dominance: two labels, B lower everywhere except one X -> switch
+    # D-28 DFT rows: Boltzmann sum over labels
+    rt = W.rt()
+    xs = [sig[k] for k in W.X_LABELS]
+
+    def lab_table(spec, core="8A", y="Ph"):
+        """spec {label: (barrier(sigma) function, strain offset, missing X set)} -> label-level table."""
+        recs = []
+        for lab_, (fb, so, miss) in spec.items():
+            for k, xv in zip(W.X_LABELS, xs):
+                b = fb(xv)
+                recs.append(dict(core=core, R1=k, R2=y, label=lab_, status="fail" if k in miss else "ok",
+                                 strain=so + 2.0 * xv, inter=b - so - 2.0 * xv - 1.0, solv=1.0, barrier=b))
+        return pd.DataFrame(recs)
+
+    # (a) two stereo labels of one regio cross at sigma 0.2 (+-0.5 kcal/mol): no fail, barrier = -RT ln sum exp
+    fa = (lambda v: 10.0 + 1.0 * (v - 0.2), 0.0, set())
+    fb = (lambda v: 10.0 - 1.0 * (v - 0.2), 3.0, set())
+    rows = dft_rows(lab_table({"r2_s1": fa, "r2_s2": fb, "r1_s1": (lambda v: 16.0, 0.0, set())}), sig)
+    row, why, info = rows[("8A", "Ph")]
+    if row is None:
+        fails.append(f"D-28 crossing stereo labels should not fail: {why}")
+    else:
+        v = xs[0]
+        ba, bb, bc = 10.0 + (v - 0.2), 10.0 - (v - 0.2), 16.0
+        ref = -rt * math.log(math.exp(-ba / rt) + math.exp(-bb / rt) + math.exp(-bc / rt))
+        wa, wb, wc = (math.exp(-q / rt) for q in (ba, bb, bc))
+        sref = (wa * (2.0 * v) + wb * (3.0 + 2.0 * v) + wc * (2.0 * v)) / (wa + wb + wc)
+        r_ = row[row.X == W.X_LABELS[0]].iloc[0]
+        if abs(r_.barrier - ref) > 1e-9 or abs(r_.strain - sref) > 1e-9 or len(row) != 10:
+            fails.append(f"D-28 Boltzmann row: {r_.barrier} vs {ref}, {r_.strain} vs {sref}, n {len(row)}")
+    # (b) regio switch: r1 lowest at low sigma, r2 at high sigma (+-3 kcal/mol) -> fail
+    rows = dft_rows(lab_table({"r1_s1": (lambda v: 10.0 + 6.0 * (v - 0.2), 0.0, set()),
+                               "r2_s1": (lambda v: 10.0 - 6.0 * (v - 0.2), 0.0, set())}), sig)
+    if rows[("8A", "Ph")][0] is not None or not rows[("8A", "Ph")][1].startswith("regio switch"):
+        fails.append(f"D-28 regio switch should fail: {rows[('8A', 'Ph')][1]}")
+    # (c) missing labels: a near-degenerate one missing at 2 X -> those X dropped -> incomplete;
+    #     one 5 kcal/mol above missing at 2 X -> share ~2e-4, X kept
+    xm = {W.X_LABELS[2], W.X_LABELS[6]}
+    rows = dft_rows(lab_table({"r2_s1": (lambda v: 10.0, 0.0, set()), "r2_s2": (lambda v: 10.2, 0.0, xm)}), sig)
+    r_, why, info = rows[("8A", "Ph")]
+    if r_ is not None or not why.startswith("incomplete") or set(info["x_dropped"]) != xm:
+        fails.append(f"D-28 near missing label should drop its X: {why} {info.get('x_dropped')}")
+    rows = dft_rows(lab_table({"r2_s1": (lambda v: 10.0, 0.0, set()), "r2_s2": (lambda v: 15.0, 0.0, xm)}), sig)
+    r_, why, info = rows[("8A", "Ph")]
+    f_exp = math.exp(-5.0 / rt) / (1.0 + math.exp(-5.0 / rt))
+    if r_ is None or len(r_) != 10 or abs(info["missing_share"][W.X_LABELS[2]] - round(f_exp, 4)) > 1e-12:
+        fails.append(f"D-28 far missing label should keep its X: {why} {info.get('missing_share')}")
     print("selftest", "PASS" if not fails else "FAIL", fails)
     return 0 if not fails else 3
 
