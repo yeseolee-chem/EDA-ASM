@@ -125,3 +125,23 @@ carbonyl ylide는 core가 1개라 구간에 core 흔들림이 들어가지 않�
 | R | rel2 `116f38a`: 원격 main이 앞서 있어(`04bac6ba`) GitHub에서 SHA로 받아 checkout. `model_final` sha256 = 지시서 |
 | L (prep 1157877, 학습 배열 1157889: 4 task × 15망, A10, 동시 3 → 4) | `9752d052` |
 | E (짝·예측·판정, 1157893) | 이 commit |
+
+## 9. Phase F — 최종 모델 (D-36)
+
+사용자 결정 D-36("확정"). K1_all = rel2 `116f38a` 최종 설정(6 × 64, 97 epoch) + 자격 행 229개 전부(eval 행 포함):
+반응 8,820, 짝 277,601, 망 5개(seed 20261019–20261023). 학습 job 1158493, 파일 `$SK/models/K1_all/seed<m>/final_seed0.pt`.
+
+| 망 | seed | seconds | GPU | antisymmetry | `final_seed0.pt` sha256 |
+|---|---|---|---|---|---|
+| 0 | 20261019 | 1346.7 | NVIDIA A10 | ok | `b978b55d17f1fd47e314a7aaa6e704ef2b129c5e298105f7cd5fdf5032b3f439` |
+| 1 | 20261020 | 1349.0 | NVIDIA A10 | ok | `4b7a3a3daf1b216925fe5a0fbbb35376c2a38329e5df5349061398d2be8768a7` |
+| 2 | 20261021 | 1349.1 | NVIDIA A10 | ok | `9200926dc91c2bee830c4fe4e39d6bf4c39bb94e24ae2b01547bdbca98d29e54` |
+| 3 | 20261022 | 1347.7 | NVIDIA A10 | ok | `aea2aa859b3f50288599cf8e15f02937ce79cf1ded255d5a761c9d50815c4fa4` |
+| 4 | 20261023 | 1349.7 | NVIDIA A10 | ok | `2fd55d8bb3b5f2cec610fde2d2d2f0bfbdd0c773856f1aea5a6a72f110cdf514` |
+
+따로 남은 평가 행이 없으므로 오차는 D1XK K4 교차 평가값(평균 171.7개 라벨로 학습, 최종 모델보다 라벨이 적어 보수적)으로 보고한다.
+
+| 보고 오차 (190행, barrier MAE, kcal/mol) | 값 |
+|---|---|
+| K4, 망 0…4 (최종 모델과 같은 망 수·seed 번호) | 1.787 |
+| K4, 망 10개 | 1.800 |
