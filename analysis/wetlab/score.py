@@ -177,14 +177,26 @@ def dominance(pred_ens: pd.DataFrame, pairs: pd.DataFrame, axis_barrier: dict):
     labels_all = pairs.groupby(["core", "Y"]).label.unique().to_dict()
     out = {}
     for key, labs in labels_all.items():
-        e = est[(est.core == key[0]) & (est.Y == key[1])]
+        e = est[(est.core == key[0]) & (est.Y == key[1])].copy()
         plaus = set(labs) - set(e.label)                    # no estimate at all -> plausible
         lows = []
         for x, ex in e.groupby("X"):
             mn = ex.E.min()
             plaus |= set(ex.loc[ex.E <= mn + W.DOM_WINDOW, "label"])
             lows.append(ex.loc[ex.E.idxmin(), "label"])
-        out[key] = (sorted(plaus), len(set(lows)) > 1, e)
+        # D-24: switch = the dominant label L* (lowest at the most X, ties: lower mean) is more than DOM_WINDOW above the
+        # lowest label at some X; any change of the lowest label is kept as switch_any (reported only)
+        gap = 0.0
+        if lows:
+            cnt = pd.Series(lows).value_counts()
+            top = [l for l in cnt.index if cnt[l] == cnt.max()]
+            lstar = min(top, key=lambda l: e[e.label == l].E.mean())
+            for x, ex in e.groupby("X"):
+                el = ex[ex.label == lstar]
+                if len(el):
+                    gap = max(gap, float(el.E.iloc[0] - ex.E.min()))
+        e.attrs.update(switch_any=len(set(lows)) > 1, switch_gap=gap)
+        out[key] = (sorted(plaus), gap > W.DOM_WINDOW, e)
     return out
 
 
@@ -230,11 +242,13 @@ def cmd_model() -> int:
     # bundles
     out = []
     for y0, yi in itertools.permutations(W.Y_LABELS, 2):
-        P0, sw0, _ = dom[("8A", y0)]
-        PI, swI, _ = dom[("8A", yi)]
-        PS, swS, _ = dom[("8B", y0)]
+        P0, sw0, e0 = dom[("8A", y0)]
+        PI, swI, eI = dom[("8A", yi)]
+        PS, swS, eS = dom[("8B", y0)]
         rec = dict(Y0=y0, YI=yi, P0=" ".join(P0), PI=" ".join(PI), PS=" ".join(PS),
-                   switch=bool(sw0 or swI or swS), incomplete=False)
+                   switch=bool(sw0 or swI or swS), incomplete=False,
+                   switch_any=bool(e0.attrs["switch_any"] or eI.attrs["switch_any"] or eS.attrs["switch_any"]),
+                   switch_gap=max(e0.attrs["switch_gap"], eI.attrs["switch_gap"], eS.attrs["switch_gap"]))
         ms, worst = [], []
         for k in range(W.SEEDS):
             best = math.inf
@@ -275,7 +289,7 @@ def cmd_model() -> int:
     res = dict(round1=order[: W.N_Y0], round2=order[W.N_Y0: 2 * W.N_Y0], per_Y0=sel,
                n_bundles=len(B), n_ranked=int(B.ranked.sum()), n_passing_bundles=int((B.ranked & B.passes).sum()),
                n_Y0_with_passing_bundle=int(B[B.ranked & B.passes].Y0.nunique()),
-               n_switch=int(B.switch.sum()), n_incomplete=int(B.incomplete.sum()),
+               n_switch=int(B.switch.sum()), n_switch_any=int(B.switch_any.sum()), n_incomplete=int(B.incomplete.sum()),
                thresholds=dict(TAU_K=W.TAU_K, TAU_S=W.TAU_S, TAU_B=W.TAU_B, F_MIN=W.F_MIN, DOM_WINDOW=W.DOM_WINDOW,
                                SEED_PASS=W.SEED_PASS, sigma_star_grid=grid),
                seconds=round(time.time() - t0, 1))
