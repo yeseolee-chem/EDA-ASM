@@ -249,31 +249,36 @@ def cmd_model() -> int:
                    switch=bool(sw0 or swI or swS), incomplete=False,
                    switch_any=bool(e0.attrs["switch_any"] or eI.attrs["switch_any"] or eS.attrs["switch_any"]),
                    switch_gap=max(e0.attrs["switch_gap"], eI.attrs["switch_gap"], eS.attrs["switch_gap"]))
-        ms, worst = [], []
+        ms, worst, ms_ns = [], [], []
         for k in range(W.SEEDS):
             best = math.inf
+            best_ns = math.inf                              # D-27: tie-break margin without the sign conditions
             wname = ""
             for l0, li, ls in itertools.product(P0, PI, PS):
                 r0, rI, rS = get(k, "8A", y0, l0), get(k, "8A", yi, li), get(k, "8B", y0, ls)
                 if r0 is None or rI is None or rS is None:
                     rec["incomplete"] = True
-                    best = -math.inf
+                    best = best_ns = -math.inf
                     wname = f"incomplete {l0}/{li}/{ls}"
                     break
                 m, d = bundle_margin(r0, rI, rS)
+                best_ns = min(best_ns, min((v for q, v in d["margins"].items() if "sign" not in q), default=0.0))
                 if m < best:
                     best, wname = m, f"{l0}/{li}/{ls} " + min(d["margins"], key=d["margins"].get)
             ms.append(best)
+            ms_ns.append(best_ns)
             worst.append(wname)
         for k in range(W.SEEDS):
             rec[f"m_seed{k}"], rec[f"weakest_seed{k}"] = ms[k], worst[k]
         rec["n_pass"] = int(sum(m >= 0 for m in ms))
         rec["passes"] = rec["n_pass"] >= W.SEED_PASS
         rec["m2"] = sorted(ms)[1]
+        rec["m2_nosign"] = sorted(ms_ns)[1]
         out.append(rec)
     B = pd.DataFrame(out)
     B["ranked"] = ~(B.switch | B.incomplete)
-    B = B.sort_values(["ranked", "passes", "m2", "Y0", "YI"], ascending=[False, False, False, True, True]).reset_index(drop=True)
+    B = B.sort_values(["ranked", "passes", "m2", "m2_nosign", "Y0", "YI"],
+                  ascending=[False, False, False, False, True, True]).reset_index(drop=True)
     B["rank"] = np.where(B.ranked, np.arange(1, len(B) + 1), 0)
     W.write_csv(W.RES / "D_bundles.csv", B)
 
@@ -285,7 +290,7 @@ def cmd_model() -> int:
     for y in order[: 2 * W.N_Y0]:
         b = B[B.ranked & (B.Y0 == y)]
         sel[y] = dict(YI=b.YI.head(W.N_YI).tolist(), bundle_passes=bool(b.passes.iloc[0]), m2=float(b.m2.iloc[0]),
-                      n_pass=int(b.n_pass.iloc[0]))
+                      m2_nosign=float(b.m2_nosign.iloc[0]), n_pass=int(b.n_pass.iloc[0]))
     res = dict(round1=order[: W.N_Y0], round2=order[W.N_Y0: 2 * W.N_Y0], per_Y0=sel,
                n_bundles=len(B), n_ranked=int(B.ranked.sum()), n_passing_bundles=int((B.ranked & B.passes).sum()),
                n_Y0_with_passing_bundle=int(B[B.ranked & B.passes].Y0.nunique()),
