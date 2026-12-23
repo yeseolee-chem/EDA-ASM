@@ -99,15 +99,16 @@ def use(arm):
 
 # ------------------------------------------------------------------ rows and data folders
 def interior(with_v2=False):
-    """same-form interior rows with a token and at least one reference; index job_id"""
+    """same-form interior rows with a token and at least one reference; index job_id. A reference on the other side of the ring stays:
+    the token shows its side, and both labels of the pair have the same zero"""
     F = pd.read_csv(RES / "forms.csv", keep_default_na=False).set_index("job_id")
-    gone = set(F[F.result == "failed"].rxn_id)
+    gone = set(F[F.result == "failed"].rxn_id) | R.unknown_zero()
     V = R.anchors_v1()[["meta_rxn_id", "core", "rxn_XH", "rxn_HY"]].copy()
     V = V[V.index.isin(F.index[(F.set == "v1") & (F.result != "failed")])]
     V["fold"], V["set"] = pd.read_csv(TX.KRES / "folds.csv").set_index("job_id").fold.loc[V.index], "v1"
     if with_v2:
         S = R.scored_rows()
-        ok = set(S[S.same_form].job_id) & set(F.index[(F.set == "v2") & (F.result != "failed")])
+        ok = set(S[S.same_form & S.NA_barrier.notna()].job_id) & set(F.index[(F.set == "v2") & (F.result != "failed")])
         N = pd.read_csv(R.V2 / "rows_v2.csv", dtype=str).set_index("job_id")
         N = N[N.index.isin(ok)]
         N["fold"] = pd.read_csv(TX.KRES / "folds.csv").set_index("job_id").fold.loc[N.v1_job_id].to_numpy()    # a cell in one fold
@@ -121,9 +122,15 @@ def interior(with_v2=False):
 
 
 def labels(with_v2=False):
+    """the interior labels, azomethine ylides measured from the reactant of their own form"""
     f = [R.D1X / "results", *([R.V2RES] if with_v2 else [])]
     lab = {r["job_id"]: r for d in f for r in json.loads((d / "labels_d1x.json").read_text())}
-    return lab, pd.concat([pd.read_parquet(d / "labels_d1x_3ch.parquet") for d in f]).set_index("meta_rxn_id")
+    three, z = pd.concat([pd.read_parquet(d / "labels_d1x_3ch.parquet") for d in f]), pd.concat([R.label_facts(d).zero_shift for d in f])
+    for j, v in z[z != 0].items():
+        lab[j] = dict(lab[j], d1_kcal=lab[j]["d1_kcal"] - v, barrier_kcal=lab[j]["barrier_kcal"] - v)
+    for c in R.SHIFTED:
+        three[c] = three[c] - three.job_id.map(z)
+    return lab, three.set_index("meta_rxn_id")
 
 
 def token_table():
@@ -159,7 +166,7 @@ def cmd_folders():
     lost = need - set(new.index)                                    # a structure whose token was refused counts as failed
     F.loc[F.rxn_id.isin(lost), "result"] = "failed"
     R.write_csv(RES / "forms.csv", F)
-    gone, made = set(F[F.result == "failed"].rxn_id), set(F[F.result == "rebuilt"].rxn_id)
+    gone, made, zero = set(F[F.result == "failed"].rxn_id) | R.unknown_zero(), set(F[F.result == "rebuilt"].rxn_id), R.d1_fix().zero_shift
     if set(new.index) - need:
         R.stop("tokens of rows that are not in forms.csv")
     TOKENS.mkdir(parents=True, exist_ok=True)
@@ -178,13 +185,19 @@ def cmd_folders():
         head, *lines = (base / f).read_text().splitlines()
         rid = lambda s: int(s.split(",")[col])  # noqa: E731,B023
         lines = [s for s in lines if rid(s) not in gone]
+        if f == "reactions.csv":                                    # d1 = distortion of the dipole, the strain part that holds its reactant
+            at = [head.split(",").index(c) for c in ("d1", "barrier")]
+            lines = [",".join(repr(float(v) - float(zero[rid(s)])) if k in at else v for k, v in enumerate(s.split(","))) if zero.get(rid(s), 0) else s for s in lines]
         if f == "tokens.csv":
             lines = [f"{rid(s)},{new.n_atoms[rid(s)]},{new.sha256[rid(s)]}" if rid(s) in made else s for s in lines]
         KX.write_atomic(DATA / "D1" / f, "\n".join([head, *lines]) + "\n")
     for f in ("cores.csv", "global_features.csv"):
         KX.write_atomic(DATA / "D1" / f, (base / f).read_bytes())
     ds = Dataset(DATA / "D1", TOKENS)
-    out = dict(at=time.strftime("%F %T"), dropped=sorted(int(g) for g in gone), n_rebuilt=len(made), n_reactions_D1=len(ds.rxn_ids),
+    have = pd.read_csv(DATA / "D1" / "reactions.csv").set_index("rxn_id")
+    if np.abs(have.barrier - R.d1_table().barrier.loc[have.index]).max() > 1e-9:
+        R.stop("barriers of the corrected D1 table differ from ez_run.d1_table")
+    out = dict(at=time.strftime("%F %T"), dropped=sorted(int(g) for g in gone), n_rebuilt=len(made), n_zero_repaired=int((zero > 0).sum()), n_reactions_D1=len(ds.rxn_ids),
                n_pairs_D1=len(ds.pairs(ds.rxn_ids)))
     J.C.write_json(RES / "M_folders.json", out)
     V = interior()
@@ -245,7 +258,7 @@ def run_net(model, scaler, P, tokens):
 
 def estimate(P):
     """e_c = 1/2 sum over the two references j of (E_c(j) + y_c(r - j)); barrier = sum of the three channels"""
-    D1 = J.d1_table()
+    D1 = R.d1_table()
     Q = P.assign(**{c: P[c].to_numpy() + D1.loc[P.j_rxn, c].to_numpy() for c in CH3})
     E = Q.groupby("job_id")[list(CH3)].mean()
     return E.assign(barrier=E.sum(axis=1))
@@ -322,11 +335,11 @@ def predict_new(arm, nets):
     N = pd.read_csv(R.V2 / "rows_v2.csv")
     F = pd.read_csv(RES / "forms.csv", keep_default_na=False).set_index("job_id")
     ok = F.index[(F.set == "v2") & (F.result != "failed")]
-    gone = set(F[F.result == "failed"].rxn_id)
+    gone = set(F[F.result == "failed"].rxn_id) | R.unknown_zero()
     N["token"] = N.job_id.isin(ok) & ~N.rxn_XH.isin(gone) & ~N.rxn_HY.isin(gone)
     U = N[N.token].reset_index(drop=True)
     U["meta_rxn_id"] = F.rxn_id.loc[U.job_id].astype(int).to_numpy()
-    D1 = J.d1_table()
+    D1 = R.d1_table()
     X = pd.concat([U, R.anchors_table(D1, [tuple(t) for t in U[["rxn_XH", "rxn_HY", "rxn_HH"]].itertuples(index=False)])], axis=1)
     P = pairs_of(U.set_index("job_id"))
     every = []

@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-r"""ez_build.py - D1XEZ: xTB transition states in the wanted E/Z form (D1 run environment, as analysis/deploy/g2_deploy.py).
+r"""ez_build.py - D1XEZ: xTB transition states in the wanted E/Z form, or on the wanted side for a bare bent dipole (D1 run environment, as analysis/deploy/g2_deploy.py).
 
     python ez_build.py one  <job_id> <cores> --todo todo.csv --donors donors.csv --manifest m.csv --out <root>
     python ez_build.py pool <n_parallel> <cores> --todo ... --donors ... --manifest ... --out <root>     # exit 2 = submit again
 
 Same flow, same folders and same later stages as g2_deploy.py (stereo check, reference step, finalize_lf, keep_small). Only the
-transition-state search is new, because autodE takes the form from the product conformer and the form cannot be asked for:
-  1 donors: xTB transition states of the same dipole and skeleton in the wanted form (donors.csv), most common atoms first;
-    if none fits, the same dipole and skeleton letter with another substitution pattern (A, Ap, AppE, AppZ);
-  2 ez_graft.graft puts the row's own substituents on the donor; starts with the wrong form or product stereochemistry are left out;
+transition-state search is new, because autodE takes the form and the side from the product conformer and neither can be asked for:
+  0 wanted (todo.csv): c or t = the E/Z form of the dipole; over or away = the side of its middle atom (ez_side.py), for a dipole
+    without substituent, which has no form;
+  1 donors: xTB transition states of the same dipole and skeleton that have it (donors.csv), most common atoms first; if none
+    fits, the same dipole and skeleton letter with another substitution pattern (A, Ap, AppE, AppZ);
+  2 ez_graft.graft puts the row's own substituents on the donor; starts with the wrong form, side or product stereochemistry are left out;
   3 GFN2-xTB / ALPB(water) relaxes each start with the two forming bonds held at the row's own earlier lengths;
   4 ORCA OptTS + Freq at XTB2 ALPB(water), with the keywords and the %geom blocks of D1G2 (forming bonds as modify_internal), for the two lowest (up to six
     while none has passed; then once more from starts held at the donor's lengths);
-  5 run_ts.analyse (the gates of D1 and D1G2) + form = wanted + product stereochemistry; the lowest one that passes is kept.
-No label value is read: the wanted form is part of the reaction (todo.csv). Atom order = the row's earlier xTB transition state.
+  5 run_ts.analyse (the gates of D1 and D1G2) + form or side = wanted + product stereochemistry; the lowest one that passes is kept.
+No label value is read: form and side say which reaction it is (todo.csv). Atom order = the row's earlier xTB transition state.
 """
 from __future__ import annotations
 
@@ -38,6 +40,7 @@ REPO = HERE.parents[2]
 sys.path[:0] = [str(HERE), str(REPO / "analysis" / "deploy")]
 import g2_deploy as GD  # noqa: E402                         setup, check_manifest, stage_stereo, copy_templates
 import ez_graft as G  # noqa: E402
+import ez_side  # noqa: E402
 
 C = GD.C
 N_DONORS, N_TRY = 3, 40                                   # donors used, donors tried
@@ -56,8 +59,8 @@ def read_ts(fr, pc, folder):
     return G.TS(syms, X, bonds, r["formed_pairs_ts"]), sorted(A), r
 
 
-def starts(t, A, old, want, donors, fr, pc, su, sc, mapped, product):
-    """[(donor job, X)] start geometries in the wanted form with the product's stereochemistry, from the best donors;
+def starts(t, A, old, want, donors, fr, pc, su, sc, mapped, product, side):
+    """[(donor job, X)] start geometries with the wanted form or side with the product's stereochemistry, from the best donors;
     donors = [[(job, folder)], ...], a later list is used only if the lists before it gave no start"""
     _, bb, dip = su.dipole_backbone(mapped)               # not from ts_result.json, where a row that RDKit could not read lacks it
     q = int(old.get("charge_dipole") or 0)
@@ -65,8 +68,8 @@ def starts(t, A, old, want, donors, fr, pc, su, sc, mapped, product):
 
     def keep(X):
         try:
-            tag = su.config_tags(su.xyz_block_from_atoms([t.syms[i] for i in A], X[A]), dip, bb, q)[0]
-        except Exception:                                 # noqa: BLE001  (a start RDKit cannot read is no start)
+            tag = side(t.syms, X) if want in ez_side.SIDES.values() else su.config_tags(su.xyz_block_from_atoms([t.syms[i] for i in A], X[A]), dip, bb, q)[0]
+        except Exception:                                 # noqa: BLE001  (a start that cannot be read is no start)
             return False
         return tag == want and sc.perceive(t.syms, X, bonds, product)["status"] == "match"
 
@@ -91,19 +94,22 @@ def starts(t, A, old, want, donors, fr, pc, su, sc, mapped, product):
     return used, out, keep
 
 
-def search(GA, cfg, job, jd, cores, want, src, donors, res):
-    """fills res and writes ts.xyz; RT.StageFail when no candidate passes"""
+def search(GA, cfg, job, jd, cores, want, src, donors, res, core):
+    """fills res and writes ts.xyz; RT.StageFail when no candidate passes; core = (dipole, skeleton)"""
     pc, RT, OD = GA.pc, GA.RT, GA.OD
     fr, _ = pc.import_repo_modules(cfg)
     sys.path.insert(0, str(GA.G.D1_RUN))
     import stereo_check as sc
     su = RT.su
     t, A, old = read_ts(fr, pc, src)
-    used, pool, keep = starts(t, A, old, want, donors, fr, pc, su, sc, job["mapped_smiles"], job["product_smiles"])
-    log = dict(want=want, source=str(src), form_before=old.get("ts_dipole_config"), donors=used, n_starts=len(pool), relaxed=[], candidates=[])
+
+    def side(syms, X):
+        return ez_side.side(syms, X, t.forms, *core)
+    used, pool, keep = starts(t, A, old, want, donors, fr, pc, su, sc, job["mapped_smiles"], job["product_smiles"], side)
+    log = dict(want=want, source=str(src), before=[old.get("ts_dipole_config"), side(t.syms, t.xyz)], donors=used, n_starts=len(pool), relaxed=[], candidates=[])
     res["ez"] = log
     if not pool:
-        raise RT.StageFail("no start geometry in the wanted form")
+        raise RT.StageFail("no start geometry with the wanted form or side")
     wd, reacs = jd / "ts", [pc.read_xyz(Path(src) / f"r_{x}_autode.xyz") for x in ("dipole", "dipolarophile")]
     own = [float(np.linalg.norm(t.xyz[i] - t.xyz[j])) for i, j in t.forms]
     best = None                                           # (energy, folder, ts_result fields)
@@ -131,8 +137,9 @@ def search(GA, cfg, job, jd, cores, want, src, donors, res):
             r = dict(res)
             try:
                 RT.analyse(cfg, job, d, r, dict(ts=ts, reacs=reacs, prod=None, imag=imag, mode=mode), fr)
-                if r.get("ts_dipole_config") != want:
-                    raise RT.StageFail(f"form after the search is {r.get('ts_dipole_config')}")
+                got = side(*ts) if want in ez_side.SIDES.values() else r.get("ts_dipole_config")
+                if got != want:
+                    raise RT.StageFail(f"form or side after the search is {got}")
                 if not keep(ts[1]):
                     raise RT.StageFail("product stereochemistry after the search")
             except RT.StageFail as err:
@@ -151,13 +158,13 @@ def search(GA, cfg, job, jd, cores, want, src, donors, res):
         shutil.copy(best[1] / f"r_{x}_autode.xyz", jd / f"r_{x}_autode.xyz")
 
 
-def stage_ts(GA, cfg, job, jd, cores, want, src, donors):
+def stage_ts(GA, cfg, job, jd, cores, want, src, donors, core):
     pc, RT = GA.pc, GA.RT
     res = dict(job_id=job["job_id"], kind=job["kind"], ts_id=job["ts_id"], rxn_smiles=job["rxn_smiles"], engine="graft + ORCA OptTS",
                dry_xtb=False, level="XTB2 ALPB(water)", n_cores=cores, code="analysis/d1x/ez/ez_build.py")
     t0, fail = time.time(), None
     try:
-        search(GA, cfg, job, jd, cores, want, src, donors, res)
+        search(GA, cfg, job, jd, cores, want, src, donors, res, core)
     except RT.StageFail as e:
         fail = str(e)
     except Exception as e:                                # noqa: BLE001
@@ -197,13 +204,14 @@ def cmd_one(a):
     cfg_path = local / "config_ez.yaml"
     cfg_path.write_text(yaml.safe_dump(cfg))
     jd = GA.pc.job_dir(cfg, T)
-    d = don[(don.dipole == w.dipole) & (don.form == w.want) & (don.job_id != T) & (don.skeleton.str[0] == w.skeleton[0])]
-    near = d.skeleton == w.skeleton
-    tiers = [list(x[["job_id", "folder"]].itertuples(index=False, name=None)) for x in (d[near], d[~near])]
+    by_side = w.want in ez_side.SIDES.values()
+    d = don[(don.dipole == w.dipole) & (don.side if by_side else don.form).eq(w.want) & (don.job_id != T) & (don.skeleton.str[0] == w.skeleton[0])]
+    near, bare = d.skeleton == w.skeleton, d.bare == "True"              # a bare dipole first takes a bare donor
+    tiers = [list(x[["job_id", "folder"]].itertuples(index=False, name=None)) for x in ((d[near & bare], d[near & ~bare], d[~near]) if by_side else (d[near], d[~near]))]
     times = {}
     try:
         t = time.time()
-        ok = stage_ts(GA, cfg, job, jd, cores, w.want, w.src, tiers)
+        ok = stage_ts(GA, cfg, job, jd, cores, w.want, w.src, tiers, (w.dipole, w.skeleton))
         times["ts"] = time.time() - t
         if ok:
             t = time.time(); ok = GD.stage_stereo(GA, cfg_path, job, jd, manifest); times["stereo"] = time.time() - t  # noqa: E702
