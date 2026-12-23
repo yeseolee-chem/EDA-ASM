@@ -195,10 +195,13 @@ def cmd_folders():
         KX.write_atomic(DATA / "D1" / f, (base / f).read_bytes())
     ds = Dataset(DATA / "D1", TOKENS)
     have = pd.read_csv(DATA / "D1" / "reactions.csv").set_index("rxn_id")
-    if np.abs(have.barrier - R.d1_table().barrier.loc[have.index]).max() > 1e-9:
-        R.stop("barriers of the corrected D1 table differ from ez_run.d1_table")
+    orig = pd.read_csv(base / "reactions.csv").set_index("rxn_id").loc[have.index]
+    want = zero.reindex(have.index).fillna(0.0)                     # the shift that the rewrite above had to take off d1 and barrier
+    if max(float((orig[c] - have[c] - want).abs().max()) for c in ("d1", "barrier")) > 1e-9:
+        R.stop("the zero shift written into reactions.csv differs from d1_fix.csv")
+    gap = (have.barrier - R.d1_table().barrier.loc[have.index]).abs()   # rel2 table against P_reactions.csv (v2_judge.d1_table): 13 rows
     out = dict(at=time.strftime("%F %T"), dropped=sorted(int(g) for g in gone), n_rebuilt=len(made), n_zero_repaired=int((zero > 0).sum()), n_reactions_D1=len(ds.rxn_ids),
-               n_pairs_D1=len(ds.pairs(ds.rxn_ids)))
+               n_pairs_D1=len(ds.pairs(ds.rxn_ids)), table_gap_rows=int((gap > 1e-9).sum()), table_gap_max=float(gap.max()))   # differed before any repair (D-42)
     J.C.write_json(RES / "M_folders.json", out)
     V = interior()
     for f in KX.FOLDS:
