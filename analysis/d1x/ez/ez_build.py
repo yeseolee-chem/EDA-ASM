@@ -10,7 +10,7 @@ transition-state search is new, because autodE takes the form from the product c
     if none fits, the same dipole and skeleton letter with another substitution pattern (A, Ap, AppE, AppZ);
   2 ez_graft.graft puts the row's own substituents on the donor; starts with the wrong form or product stereochemistry are left out;
   3 GFN2-xTB / ALPB(water) relaxes each start with the two forming bonds held at the row's own earlier lengths;
-  4 ORCA OptTS + Freq at XTB2 ALPB(water), with the keywords and the %geom block of D1G2, for the two lowest (up to six
+  4 ORCA OptTS + Freq at XTB2 ALPB(water), with the keywords and the %geom blocks of D1G2 (forming bonds as modify_internal), for the two lowest (up to six
     while none has passed; then once more from starts held at the donor's lengths);
   5 run_ts.analyse (the gates of D1 and D1G2) + form = wanted + product stereochemistry; the lowest one that passes is kept.
 No label value is read: the wanted form is part of the reaction (todo.csv). Atom order = the row's earlier xTB transition state.
@@ -42,7 +42,7 @@ import ez_graft as G  # noqa: E402
 C = GD.C
 N_DONORS, N_TRY = 3, 40                                   # donors used, donors tried
 N_TS, MAX_TS = 2, 6                                       # ORCA searches per row: always, and while none has passed
-HEADER = "! OptTS Freq XTB2 ALPB(water){block}\n%pal nprocs {n} end\n%maxcore {m}\n"
+HEADER = "! OptTS Freq XTB2 ALPB(water){block}\n{modify}%pal nprocs {n} end\n%maxcore {m}\n"   # modify = one modify_internal block per forming bond, as autodE wrote for D1G2 (D-40)
 
 
 def read_ts(fr, pc, folder):
@@ -118,7 +118,7 @@ def search(GA, cfg, job, jd, cores, want, src, donors, res):
                 break
             d = wd / f"opt_{name}{k}"
             d.mkdir(parents=True, exist_ok=True)
-            OD.write_inp(d / "ts.inp", HEADER.format(block=cfg["ts_stage"]["orca_optts_block"], n=cores, m=cfg["maxcore_mb"]), t.syms,
+            OD.write_inp(d / "ts.inp", HEADER.format(block=cfg["ts_stage"]["orca_optts_block"], modify=OD.modify_blocks(t.forms), n=cores, m=cfg["maxcore_mb"]), t.syms,
                          X, charge=int(job["charge"]), mult=int(job["mult"]))
             text = OD.run(cfg, d / "ts.inp").read_text(errors="replace")
             rec = dict(name=d.name, start_eh=e, e_ts_eh=OD.last_fspe(text), fail=None)
