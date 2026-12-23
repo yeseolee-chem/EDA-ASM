@@ -1,6 +1,6 @@
 # D1XEZ — E/Z형을 맞춘 xTB 구조, 같은 형끼리의 NA, 다시 학습 — Claude Code 실행 지시서
 
-> **상태: 사용자가 이 파일을 Claude Code에 건네야 시작된다.** 하는 일 세 가지(구조 다시 만들기, 같은 형끼리만 NA 계산, 다시 학습하며 접촉 연결 비교)는 사용자가 승인했다(2026-12-23 11:07 KST). A0의 숫자도 사용자가 승인했다(2026-12-22 19:10 KST). **H3과 "두 모델 가운데 고르는 규칙"은 이 지시서를 쓴 Claude의 제안이다.** 빼거나 바꾸려면 건네기 전에 고친다. commit한 뒤에는 바꾸지 않는다.
+> **상태: 사용자가 이 파일을 Claude Code에 건네야 시작된다.** 하는 일 세 가지(구조 다시 만들기, 같은 형끼리만 NA 계산, 다시 학습하며 접촉 연결 비교)는 사용자가 승인했다(2026-12-23 11:07 KST). A0의 숫자(2026-12-22 19:10 KST)와 **H1의 주 판정을 형이 같은 행만으로 바꾸는 것(2026-12-23 15:27 KST)** 도 사용자가 정했다. **H3과 "두 모델 가운데 고르는 규칙"은 이 지시서를 쓴 Claude의 제안이다.** 빼거나 바꾸려면 건네기 전에 고친다. commit한 뒤에는 바꾸지 않는다.
 >
 > **`D1XV2P.md` 초안은 쓰지 않는다.** 105행의 예측과 채점은 이 지시서가 대신한다.
 
@@ -8,13 +8,13 @@
 **이 파일:** `docs/specs/D1XEZ.md`로 commit한다.
 **새 코드와 결과:** `analysis/d1x/ez/`, `analysis/d1x/ez/results/`
 **scratch:** `$SE=/gpfs/tmp_cpu2/yeseo1ee/d1x/ez` (새로 만든다)
-**읽기만 하는 것 (수정·삭제 금지):** 지금 도는 D1XV2의 코드·등록 파일·scratch(`analysis/d1x/v2/`, `/gpfs/tmp_cpu2/yeseo1ee/d1x_v2`), `/gpfs/tmp_cpu2/yeseo1ee/g2r`, `/gpfs/tmp_cpu2/yeseo1ee/d1x`의 기존 폴더(`g2`, `kfold`, `transfer` 등)와 그 안의 pairgnn-share clone, `analysis/deploy/`와 `analysis/d1x/`의 기존 코드. `DECISIONS.md`에 한 행을 더하는 것만 예외다.
+**읽기만 하는 것 (수정·삭제 금지):** 지금 도는 D1XV2의 코드·등록 파일·scratch(`analysis/d1x/v2/`, `/gpfs/tmp_cpu2/yeseo1ee/d1x_v2`), `/gpfs/tmp_cpu2/yeseo1ee/g2r`, `/gpfs/tmp_cpu2/yeseo1ee/d1x`의 기존 폴더(`g2`, `kfold`, `transfer` 등)와 그 안의 pairgnn-share clone, `analysis/deploy/`와 `analysis/d1x/`의 기존 코드. `DECISIONS.md`에 한 행을 더하는 것과 `REPORT_D1XV2.md`에 한 줄을 적는 것(6절)만 예외다.
 
 | 차례 | 단계 | 언제 |
 |---|---|---|
 | 1차 | 0 점검 → 1 **등록 commit(바로 push)** → 2 잡 제출 → 세션 끝 | 받은 날 바로 |
 | 2차 | 3 모델 비교와 예측 commit → 멈춤 | 학습 잡이 끝난 뒤 |
-| 3차 | 4 채점 commit → 5 마지막 재학습 → 6 보고 commit → 멈춤 | D1XV2의 단계 5 commit 뒤 |
+| 3차 | 4 H1 판정과 채점 commit → 5 마지막 재학습 → 6 보고 commit → 멈춤 | D1XV2의 단계 5 commit 뒤 |
 
 - 단계 0과 1은 **D1XV2의 라벨이 나오기 전(12월 26–28일 예상)에** 끝나야 뜻이 있다.
 - 8절 STOP 조건에서만 멈추고 묻는다. 버그를 찾으면 고치기 전에 보고한다.
@@ -40,7 +40,7 @@
 **하는 일**
 
 1. **구조.** 형이 다른 D1 행, 같은 문제가 있는 v1 행, 새 105행의 xTB 전이상태를 맞는 형으로 만든다.
-2. **NA.** (X,Y)와 (X,H)의 형이 같을 때만 NA를 계산한다. 다르면 그 행은 학습과 채점에서 뺀다. 새 105행에도 같은 규칙을 **라벨을 열기 전에** 등록한다.
+2. **NA.** (X,Y)와 (X,H)의 형이 같을 때만 NA를 계산한다. 다르면 그 행은 학습과 채점에서 뺀다. 새 105행에도 같은 규칙을 **라벨을 열기 전에** 등록한다. D1XV2가 등록한 주 판정(H1)도 이 규칙에 맞게 고쳐 등록한다.
 3. **다시 학습.** D1 학습부터 다시 하고, 두 반응물 사이의 접촉 연결이 없는 모델과 있는 모델을 같은 조건으로 비교한다. 105행을 시험으로 쓴 뒤 그 행까지 넣어 한 번 더 학습한다.
 
 **하지 않는 것.** 새 DFT 계산, 표 채우기, 채널 추가(채널은 strain, inter, solv 셋뿐이다), 층 수나 폭의 재탐색. 논문에 실은 D1 5묶음 교차검증 표도 여기서 다시 내지 않는다. 입력이 바뀌면 그 숫자도 바뀌므로 pairgnn-share의 절차로 따로 다시 내야 한다.
@@ -51,9 +51,9 @@
 |---|---|
 | `$SE`, `$SE/run` | `/gpfs/tmp_cpu2/yeseo1ee/d1x/ez`, 그 안의 xTB 계산 폴더 |
 | `$P`, `$R` | `$WT/analysis/d1x/ez`, `$P/results` |
-| 등록 파일 | `$P/prereg_d1xez.json`(숫자와 sha256), `$P/PREREG_D1XEZ.md`(같은 내용의 글) |
+| 등록 파일 | `$P/prereg_d1xez.json`(숫자와 sha256), `$P/PREREG_D1XEZ.md`(같은 내용의 글. **D1XV2 등록의 수정**이 끝에 있다) |
 | `$P/ez_graft.py`, `$P/ez_build.py` | 원하는 형의 xTB 전이상태 만들기 |
-| `$P/ez_run.py` | `check`, `selftest`, `prep`, `scan`(모든 행의 형 검사), `status`, `gate`, `score` |
+| `$P/ez_run.py` | `check`, `selftest`, `prep`, `scan`(모든 행의 형 검사), `status`, `gate`, `h1`(H1 판정), `score`(H1 판정과 모델 채점) |
 | `$P/ez_model.py` | `folders`(토큰과 학습 폴더), `first`(학습, 비교, 105행 예측), `last`(마지막 재학습) |
 | `$P/jobs/build.slurm` | CPU 잡 하나: 등록 확인부터 학습 폴더까지. 끝나면 학습 잡을 스스로 낸다 (이름 `d1ez_build`) |
 | `$P/jobs/train.slurm` | GPU 잡: `first` 또는 `last` (이름 `d1ez_train`) |
@@ -96,15 +96,21 @@ cd $WT
 | 이름 | 규칙 | v1에서의 값 |
 |---|---|---|
 | **같은 형 규칙** (사용자 승인) | (X,Y)와 (X,H)의 DFT 라벨이 다른 형이면 그 행은 학습과 채점에서 뺀다 | 라벨이 있는 269행 중 30행, 학습에 쓰던 229행 중 26행, 채점하던 166행 중 17행이 빠진다 |
+| **H1의 주 판정** (D1XV2 등록의 수정, 사용자 결정 2026-12-23 15:27 KST) | 새 행 가운데 (X,Y)와 (X,H)의 형이 같은 행만으로 가까운 쪽 − 먼 쪽을 판정한다. 형이 없는 행(아자이드와 니트릴 옥사이드는 모두)은 언제나 넣는다. 모든 행으로 낸 값은 나란히 적는다 | 같은 형 80행에서 −4.92 [−6.01, −3.86], 모든 행 94행에서 −5.14 [−6.47, −3.41]. 둘 다 확인 |
 | **모델 고르기** (비교는 사용자 승인, 규칙은 Claude의 제안) | 4묶음 시험의 장벽 MAE가 낮은 쪽을 TL로 쓴다. 같으면 `plain` | 해 보아야 안다 |
 | **A0** (주 지표, 사용자 승인) | TL의 예측 장벽 NA ≤ −4이면 "깨짐", > −1이면 "깨지지 않음", 그 사이는 "보류". DFT NA ≤ −2이면 실제로 깨진 것이다. 보류를 뺀 판정의 **90 % 이상**이 DFT와 같으면 통과 | 같은 형 149행에서 이전 망으로 94/98 = 0.96 [0.93, 0.99] |
 | **H3** (Claude의 제안) | TL의 장벽 NA MAE − 단순 규칙의 장벽 NA MAE. 95 % 구간 [L, U]에서 U < 0이면 확인, L > 0이면 반대, 그 밖(core 5개 미만 포함)은 불분명 | 같은 형 149행에서 1.36과 1.48, 차이 −0.13 [−0.30, 0.07] |
 
 - 단순 규칙(같은 형 149행에서 고정): 가까운 쪽 NA = −5.113 − 0.088·dX − 0.255·dY, 먼 쪽 NA = −0.099 − 0.088·dX − 0.255·dY. dX = E(X,H) − E(H,H), dY = E(H,Y) − E(H,H).
 - 구간은 core(쌍극자 × 골격)를 통째로 복원 추출하는 bootstrap(10,000회, seed 20261222; Field & Welsh 2007)이고 D1XV2와 같은 코드다.
-- **채점하는 행:** D1XV2의 판정에 쓰인 행(ok이고 두 표시가 없음) 가운데 (X,H)와 형이 같고 토큰이 있는 행 전부. 보충하지 않는다. 약 70행, 보류를 뺀 판정은 약 45개로 본다(v1 비율로 어림한 값).
+- **A0과 H3을 채점하는 행:** D1XV2의 판정에 쓰인 행(ok이고 두 표시가 없음) 가운데 (X,H)와 형이 같고 토큰이 있는 행 전부. 보충하지 않는다. 약 70행, 보류를 뺀 판정은 약 45개로 본다(v1 비율로 어림한 값).
 - **H3의 한계.** v1에서도 구간이 0을 포함한다. 새 행에서도 "불분명"이 가장 나오기 쉽고, 그때 TL이 단순 규칙과 같다고 쓰지 않는다.
-- **D1XV2가 등록한 판정(H1)은 바꾸지 않는다.** 모든 행으로 한 그 판정이 주 결과이고, 같은 형 행만으로 다시 낸 값은 나란히 보고만 한다.
+- **H1에서 바뀌는 것은 "어느 행을 쓰는가" 하나뿐이다.** 장벽 NA, core 안의 가중 평균, bootstrap(10,000회, seed 20261222), 판정 기준(U < 0 확인, L > 0 반대, 그 밖과 core 5개 미만은 불분명), 빼는 행의 기준은 D1XV2 그대로이고, 계산도 등록된 `v2_judge.py`의 함수로 한다.
+  - 까닭: 두 형의 장벽은 0점이 다르므로(1절), 형이 섞인 행의 NA에는 두 치환기가 서로 주는 영향이 아닌 것이 들어간다.
+  - 처음 등록한 모든 행의 값과 판정, 형이 달라 뺀 행의 수(쌍극자와 쪽마다)를 언제나 나란히 적는다. 두 판정이 다르면 다르다고 쓴다.
+  - 등록을 고쳐도 자료를 보기 전이고 고친 내용을 적어 두면 검정의 뜻은 줄지 않는다(Nosek 2018). 그래서 이 수정의 commit은 라벨보다 먼저여야 한다.
+  - **D1XV2의 파일은 고치지 않는다.** 도는 잡이 매시간 그 파일들의 sha256을 확인하고, 다르면 멈춘다. 수정은 이 지시서의 등록 파일에만 있다.
+  - v1의 비율로 어림하면 105행 가운데 약 74행(67–81)이 남고, 두 쪽이 다 있는 core는 9–11개다. 새 행은 형이 아직 정해지지 않았으므로 실제 수는 다를 수 있다.
 - 기준과 예측을 라벨보다 먼저 고정하는 까닭은 결과를 보고 고른 것이 아님을 보이기 위해서다(Kriegeskorte 2009).
 - 보고만 하는 것: 이전 TL, rel2, K1_all(D-38에서 등록한 망 15개)과 새 D1 망의 같은 값, 채널별·쪽별 MAE. 채널의 목표 오차(strain 1.0, inter 0.75, solv 0.5, 장벽 1.0)는 **사용자가 아직 확인하지 않은 제안**이므로 "확인 전"이라고 쓴다.
 - 105행은 "처음 보는 방향"의 시험이고 "처음 보는 반응물"의 시험이 아니다. 반대 방향 짝 대부분이 TL의 학습에 들어 있다. 그 수를 보고서에 적는다.
@@ -135,7 +141,7 @@ sha256sum -c analysis/d1x/ez/SHA256SUMS
 ```
 
 2. 9절의 행을 번호만 바꿔 `DECISIONS.md` 표의 마지막 행 바로 뒤에 덧붙인다. 파일이 줄바꿈으로 끝나는지 먼저 확인한다.
-3. commit `D1XEZ 1: D-<n>, same-form rule and model test registered before the v2 labels` → **바로 push.** 이 commit이 등록이다. 넣을 것은 `docs/specs/D1XEZ.md`, `analysis/d1x/ez/`, `DECISIONS.md`뿐이다.
+3. commit `D1XEZ 1: D-<n>, amended H1 (same-form rows), same-form rule and model test registered before the v2 labels` → **바로 push.** 이 commit이 등록이고, D1XV2 등록의 수정이다. 넣을 것은 `docs/specs/D1XEZ.md`, `analysis/d1x/ez/`, `DECISIONS.md`뿐이다.
 4. push한 시각과 commit 번호를 사용자에게 알린다. **이 push가 끝나기 전에는 5절로 가지 않는다.** 두 잡은 등록 파일이 HEAD에 있고 적힌 sha256이 모두 맞을 때만 돈다(아니면 exit 3).
 
 ## 5. 단계 2–3: 잡 제출, 비교와 예측 commit
@@ -185,17 +191,22 @@ sbatch --parsable -p gpu3,gpu4,gpu5 --gres=gpu:1 analysis/d1x/ez/jobs/train.slur
 4. `P_report.json`의 `v2_labels_exist`가 true면 그 사실을 commit 메시지와 보고서에 적는다. 잡은 그 파일을 열지 않고, 기준의 등록(단계 1)은 그대로 유효하다.
 5. 사용자에게 2번의 표를 보여 주고 멈춘다. `before`와 `plain`의 차이는 구조를 고친 효과와 형이 다른 행을 학습에서 뺀 효과를 합친 값이라고 적는다.
 
-## 6. 단계 4: 채점
+## 6. 단계 4: H1 판정과 채점
 
 D1XV2의 단계 5가 끝나고(`POST OK`) `D1XV2 3: ...` commit이 push된 뒤에만 한다. 단계 3의 commit이 없으면 먼저 한다.
 
-1. 5절 1번처럼 잡 수를 센 뒤 낸다.
+**D1XV2가 찍는 "주 판정" 줄은 모든 행의 값이다.** `v2_judge.py`는 고치지 않으므로 단계 5의 화면과 `V_verdict.json`에는 처음 등록한 판정이 나온다. 이 지시서의 등록 뒤에는 그 값이 나란히 적는 값이고, 주 판정은 아래 잡이 쓰는 `H1_same_form.json`이다. `REPORT_D1XV2.md`를 쓸 때 이 사실을 판정 바로 옆에 한 줄로 적는다(이미 썼으면 한 줄을 더한다). 사용자에게 보일 때도 두 값을 함께 보인다.
+
+1. 5절 1번처럼 잡 수를 센 뒤 낸다. 이 잡은 H1을 먼저 판정하고(`H1_same_form.json`), 이어서 모델을 채점한다.
 
 ```bash
 sbatch --parsable -p cpu1,cpu2 -J d1ez_score -o $SE/logs/%x_%j.out --export=ALL,ENVN=reactot,SCRIPT=ez/ez_run.py,ARGS=score analysis/d1x/jobs/py.slurm
 ```
 
-2. commit `D1XEZ 3: registered model test on the new rows (A0 <판정>, H3 <판정>)` → push. `S_score.json`, `S_score_rows.csv`를 넣는다. **이 commit 뒤에만 새 행을 학습에 쓴다.**
+   H1에는 모델의 예측이 들어가지 않는다. 학습이 늦어져 단계 3이 끝나지 않았으면 `ARGS=h1`로 H1만 먼저 낼 수 있다. 그때는 `H1_same_form.json`과 `H1_rows.csv`를 `D1XEZ 3a: amended H1 on the new rows (<판정>)`로 commit하고, 채점은 단계 3 뒤에 한다.
+
+2. commit `D1XEZ 3: registered tests on the new rows (H1 <판정>, A0 <판정>, H3 <판정>)` → push. `H1_same_form.json`, `H1_rows.csv`, `S_score.json`, `S_score_rows.csv`를 넣는다. **이 commit 뒤에만 새 행을 학습에 쓴다.**
+3. 사용자에게 로그의 H1 다섯 줄과 A0, H3을 보여 준다.
 
 ## 7. 단계 5–6: 마지막 재학습과 보고
 
@@ -211,7 +222,8 @@ sbatch --parsable -p gpu3,gpu4,gpu5 --gres=gpu:1 analysis/d1x/ez/jobs/train.slur
    - 형 검사와 다시 만들기: 집합별 행 수, 실패한 행.
    - 구조를 고친 효과, 접촉 연결의 효과(5절 2번의 표).
    - 105행의 흐름: 105 → D1XV2가 쓴 행 → 같은 형 → 토큰이 있는 행(쪽별). 형이 달라 뺀 행의 목록과 NA.
-   - A0, H3과 보고만 하는 값(3절). D1XV2의 판정(H1)과 같은 형 행만의 값을 나란히.
+   - H1: 주 판정(같은 형 행)과 모든 행의 값을 한 표에 나란히(D, [L, U], core 수, 쪽별 행 수와 평균, 판정). 쌍극자와 쪽마다 뺀 행의 수. 처음 등록한 내용, 바꾼 날짜, 까닭.
+   - A0, H3과 보고만 하는 값(3절).
    - 마지막 재학습: 비율별 MAE, 고른 비율, `mae_chosen_on_other_folds`.
    - 한계: 반대 방향 짝이 학습에 있었던 행 수, 경계 −4와 −1을 v1에서 정한 것, 전이상태를 하나씩만 쓴 것, (H,Y) 기준은 형이 없어 검사 대상이 아니었던 것.
 3. commit `D1XEZ 4: final networks with the new rows (share <비율>)` → push. **여기서 멈춘다.** 사용자에게 보고서를 보여 준다. 표 채우기는 다음 지시서의 일이다.
@@ -224,7 +236,7 @@ sbatch --parsable -p gpu3,gpu4,gpu5 --gres=gpu:1 analysis/d1x/ez/jobs/train.slur
 | 1 | 11절 파일의 sha256 불일치 |
 | 2 | 잡 수가 두 번 다 19 이상 |
 | 2–3 | 잡 로그의 `STOP:` 줄: 등록 불일치, v1 재계산 불일치, 이전 망의 sha256 불일치, D1의 형 검사 결과가 예상과 다름, 다시 만든 행이 90 % 미만, 토큰 게이트, 원자 순서 불일치, 저장된 v1 예측을 재현하지 못함 |
-| 4 | D1XV2의 게이트 미통과, 예측 파일이 commit된 것과 다름, 두 표의 더하기 값이 다름 |
+| 4 | D1XV2의 게이트 미통과, `V_na.csv`로 다시 낸 모든 행의 값이 `V_verdict.json`과 다름, 예측 파일이 commit된 것과 다름, 두 표의 더하기 값이 다름 |
 | 5 | `S_score.json`이 commit되지 않음 |
 | 언제든 | 등록한 규칙이나 행 집합을 바꾸고 싶어짐, 실패한 행을 틀린 형의 구조로 채우고 싶어짐, 기존 파일을 고쳐야 함, D1XV2의 잡을 취소하거나 줄여야 함, force push가 필요함 |
 
@@ -236,12 +248,13 @@ STOP하면 무엇이 어긋났는지, 파일과 줄, 선택지를 적어 보고�
 
 | # | 상황 | 결정 |
 |---|---|---|
-| D-<n> | 나이트론과 두 일라이드의 E/Z형이 xTB 입력(D1 656행)과 v1의 (X,H) 기준값(166행 중 17행)에서 뒤섞여 있다. 사용자가 구조 다시 만들기, 같은 형끼리의 NA, 다시 학습과 접촉 비교를 승인했다(2026-12-23 11:07 KST). 실행 지시서 `docs/specs/D1XEZ.md`. `D1XV2P.md` 초안을 대신한다. | (1) **구조.** D1과 v1은 DFT 라벨의 형, 새 105행은 (X,H) 기준 라벨의 형으로 xTB 전이상태를 만든다(`ez_build.py`). 실패한 행은 학습에서 뺀다. (2) **같은 형 규칙.** (X,Y)와 (X,H)의 형이 다르면 학습과 채점에서 뺀다. v1에서 269행 중 30행. 새 105행의 라벨이 나오기 전에 등록한다. D1XV2가 등록한 H1은 바꾸지 않는다. (3) **모델.** rel2 그대로인 망과 4 Å 안의 두 반응물 사이 접촉을 더한 망을 D1부터 다시 학습하고, v1 4묶음 시험의 장벽 MAE가 낮은 쪽을 TL로 쓴다(Claude의 제안). (4) **A0, H3.** A0의 숫자는 사용자 승인 그대로, H3은 Claude의 제안. 단순 규칙은 같은 형 149행에서 다시 고정. (5) **마지막 재학습.** 채점 commit 뒤에 새 행을 넣어 한 번. 내부 짝 비율은 20, 50, 100 % 중에서 4묶음 시험으로 고른다. (6) **운영.** 잡을 한 번에 하나만, 다른 잡이 18개 이하일 때만 낸다. |
+| D-<n> | 나이트론과 두 일라이드의 E/Z형이 xTB 입력(D1 656행)과 v1의 (X,H) 기준값(166행 중 17행)에서 뒤섞여 있다. 사용자가 구조 다시 만들기, 같은 형끼리의 NA, 다시 학습과 접촉 비교를 승인했다(2026-12-23 11:07 KST). 실행 지시서 `docs/specs/D1XEZ.md`. `D1XV2P.md` 초안을 대신한다. | (1) **구조.** D1과 v1은 DFT 라벨의 형, 새 105행은 (X,H) 기준 라벨의 형으로 xTB 전이상태를 만든다(`ez_build.py`). 실패한 행은 학습에서 뺀다. (2) **같은 형 규칙.** (X,Y)와 (X,H)의 형이 다르면 학습과 채점에서 뺀다. v1에서 269행 중 30행. 새 105행의 라벨이 나오기 전에 등록한다. **D-38의 (3) 판정(H1)을 고친다(사용자 결정 2026-12-23 15:27 KST, 라벨을 열기 전):** 주 판정은 형이 같은 새 행만으로 하고, 모든 행으로 낸 처음 등록의 값은 나란히 적는다. 통계량과 판정 기준은 그대로다. D1XV2의 파일은 고치지 않는다. (3) **모델.** rel2 그대로인 망과 4 Å 안의 두 반응물 사이 접촉을 더한 망을 D1부터 다시 학습하고, v1 4묶음 시험의 장벽 MAE가 낮은 쪽을 TL로 쓴다(Claude의 제안). (4) **A0, H3.** A0의 숫자는 사용자 승인 그대로, H3은 Claude의 제안. 단순 규칙은 같은 형 149행에서 다시 고정. (5) **마지막 재학습.** 채점 commit 뒤에 새 행을 넣어 한 번. 내부 짝 비율은 20, 50, 100 % 중에서 4묶음 시험으로 고른다. (6) **운영.** 잡을 한 번에 하나만, 다른 잡이 18개 이하일 때만 낸다. |
 
 ## 10. 참고문헌
 
 - Kramer, C., Fuchs, J. E. & Liedl, K. R. Strong nonadditivity as a key structure–activity relationship feature: distinguishing structural changes from assay artifacts. *J. Chem. Inf. Model.* **55**, 483–494 (2015). https://doi.org/10.1021/acs.jcim.5b00018
 - Kriegeskorte, N., Simmons, W. K., Bellgowan, P. S. F. & Baker, C. I. Circular analysis in systems neuroscience: the dangers of double dipping. *Nat. Neurosci.* **12**, 535–540 (2009). https://doi.org/10.1038/nn.2303
+- Nosek, B. A., Ebersole, C. R., DeHaven, A. C. & Mellor, D. T. The preregistration revolution. *Proc. Natl Acad. Sci. USA* **115**, 2600–2606 (2018). https://doi.org/10.1073/pnas.1708274114
 - Field, C. A. & Welsh, A. H. Bootstrapping clustered data. *J. R. Stat. Soc. B* **69**, 369–390 (2007). https://doi.org/10.1111/j.1467-9868.2007.00593.x
 - Young, T. A., Silcock, J. J., Sterling, A. J. & Duarte, F. autodE: automated calculation of reaction energy profiles—application to organic and organometallic reactions. *Angew. Chem. Int. Ed.* **60**, 4266–4274 (2021). https://doi.org/10.1002/anie.202011941
 - Roca-López, D., Tejero, T. & Merino, P. DFT investigation of the mechanism of E/Z isomerization of nitrones. *J. Org. Chem.* **79**, 8358–8365 (2014). https://doi.org/10.1021/jo501698y (초록만 읽음)
@@ -254,9 +267,9 @@ STOP하면 무엇이 어긋났는지, 파일과 줄, 선택지를 적어 보고�
 ### `analysis/d1x/ez/SHA256SUMS`
 
 ````text
-81a7af8539083d11c499128903c33dbc0480be86c74c641a78c1a9b64cf1cf19  analysis/d1x/ez/prereg_d1xez.json
-cac623a85112c28d172e843c20c1bc7cb64985b201d0bcff6c330cf58b82e171  analysis/d1x/ez/PREREG_D1XEZ.md
-49af609bd97e38ab89c6d1be166aef273993be71429b8e5b61fe931383387434  analysis/d1x/ez/ez_run.py
+34ed23301fb0fff2a3e82930dd908a3ac57da8384e7e9b7f78e3b3aec11343ae  analysis/d1x/ez/prereg_d1xez.json
+d8ef87014e14249c17820a38548f5f9aa53777b2c3a153196c1b5c55ecd03111  analysis/d1x/ez/PREREG_D1XEZ.md
+71177411c3794ea26fc8aee9a4f99ffdf9810cdeac4b26a3200a8850329b4494  analysis/d1x/ez/ez_run.py
 96a23926f3b96ff598fbbf997f19ba1feb618164236db4297d16901fb33fd7dc  analysis/d1x/ez/ez_model.py
 aeb848a7c1f7e274e3f3846279adf796fdbcc0a24210f40604bf805f1efed96f  analysis/d1x/ez/ez_build.py
 e97c960390a7e84ac9e62ab7c1f3146c426a85b720161518c49f8731dfc3627b  analysis/d1x/ez/ez_graft.py
@@ -277,6 +290,47 @@ efd089c5c4daba5a927d26abc4929b53c656bd2da8ed890c6ad9f00f5f229634  analysis/d1x/e
   "origin": "사용자 승인 2026-12-23 11:07 KST"
  },
  "rows": "rows_v2.csv의 105행 가운데 DFT가 ok이고 D1XV2와 같은 표시(flag_short_forming, flag_regio_ambiguous)가 없으며, (X,H)와 형이 같고, 바른 형의 xTB 토큰이 만들어진 행 전부. 보충 없음",
+ "H1_amendment": {
+  "amends": "D1XV2 등록(analysis/d1x/v2/results/prereg_d1xv2.json, commit 234f4e5, D-38)의 '주 판정'",
+  "decided": "2026-12-23 15:27 KST, 사용자 결정",
+  "before": "주 판정은 D1XV2가 쓰는 새 행 전부로 한다",
+  "after": "주 판정은 그 가운데 (X,Y)의 DFT 라벨과 (X,H) 기준 라벨의 E/Z형이 같은 행만으로 한다. 형이 없는 행(아자이드와 니트릴 옥사이드는 모두)은 언제나 넣는다",
+  "unchanged": "장벽 NA, core 안의 (가까운 쪽 평균 - 먼 쪽 평균)을 n1 n2/(n1+n2)로 가중 평균한 D, core bootstrap 10,000회(seed 20261222)의 95 % 구간 [L, U], U < 0 '확인', L > 0 '반대', 그 밖 '불분명', 두 쪽이 다 있는 core가 5개 미만이면 '불분명', 빼는 행의 기준. 코드도 등록된 v2_judge.py 그대로다",
+  "beside": "처음 등록한 대로 모든 행으로 낸 값과 판정(V_verdict.json)을 늘 나란히 적고, 형이 달라 뺀 행의 수를 쌍극자와 쪽마다 적는다. 두 판정이 다르면 다르다고 쓴다",
+  "reason": "장벽은 그 형 자신의 반응물에서 잰 값이라 두 형의 0점이 다르다(나이트론은 E형 반응물이 평균 4.2 kcal/mol 높다). 형이 섞인 행에서는 이 차이가 NA에 들어가 두 치환기가 서로 주는 영향과 구별되지 않는다",
+  "known_when_decided": "새 105행은 계산 중이었고 라벨 파일은 없었다(origin/d1x = 234f4e5). 새 행의 값은 하나도 보지 않았다. v1에서 같은 두 계산을 한 값(아래)은 알고 있었다",
+  "v1_same_form": {
+   "verdict": "확인",
+   "D": -4.922047167790857,
+   "lo": -6.012126128581908,
+   "hi": -3.860618552311341,
+   "cores": 10,
+   "n": {
+    "far": 33,
+    "near": 47
+   },
+   "mean_NA": {
+    "far": -0.7645713801556002,
+    "near": -5.706764488073188
+   }
+  },
+  "v1_all_rows": {
+   "verdict": "확인",
+   "D": -5.14267057360455,
+   "lo": -6.468443297087092,
+   "hi": -3.405346823138566,
+   "cores": 10,
+   "n": {
+    "far": 39,
+    "near": 55
+   },
+   "mean_NA": {
+    "far": -1.1794087144259509,
+    "near": -6.157855225337352
+   }
+  },
+  "run": "ez_run.py h1 -> results/H1_same_form.json"
+ },
  "A0": {
   "model": "TL 5 networks (D1 and D1X v1 with corrected structures), mean",
   "broken_if_at_most": -4.0,
@@ -379,7 +433,7 @@ efd089c5c4daba5a927d26abc4929b53c656bd2da8ed890c6ad9f00f5f229634  analysis/d1x/e
  "v1_cross_form_rows": 30,
  "v1_cross_form_eligible": 26,
  "sha256": {
-  "analysis/d1x/ez/ez_run.py": "49af609bd97e38ab89c6d1be166aef273993be71429b8e5b61fe931383387434",
+  "analysis/d1x/ez/ez_run.py": "71177411c3794ea26fc8aee9a4f99ffdf9810cdeac4b26a3200a8850329b4494",
   "analysis/d1x/ez/ez_model.py": "96a23926f3b96ff598fbbf997f19ba1feb618164236db4297d16901fb33fd7dc",
   "analysis/d1x/ez/ez_build.py": "aeb848a7c1f7e274e3f3846279adf796fdbcc0a24210f40604bf805f1efed96f",
   "analysis/d1x/ez/ez_graft.py": "e97c960390a7e84ac9e62ab7c1f3146c426a85b720161518c49f8731dfc3627b",
@@ -430,8 +484,19 @@ efd089c5c4daba5a927d26abc4929b53c656bd2da8ed890c6ad9f00f5f229634  analysis/d1x/e
 - **A0 (주 지표, 숫자는 사용자 승인 2026-12-22 19:10 KST):** 예측한 장벽 NA가 -4 이하이면 '깨짐', -1보다 크면 '깨지지 않음', 그 사이는 '보류'. DFT 장벽 NA가 -2 이하이면 실제로 깨진 것으로 본다. 보류를 뺀 판정의 90 % 이상이 DFT와 같으면 '통과', 아니면 '불통과'.
 - **H3 (지시서 작성자(Claude)의 제안. 사용자가 이 지시서를 Claude Code에 건네 실행시키면 등록된다):** MAE(TL의 장벽 NA) - MAE(단순 규칙의 장벽 NA). core를 복원 추출한 bootstrap 10,000회(seed 20261222)의 95 % 구간 [L, U]에서 U < 0이면 '확인'(TL이 더 정확), L > 0이면 '반대', 그 밖은 '불분명'. core가 5개 미만이면 '불분명'.
 - **단순 규칙 (같은 형인 v1 149행에서 고정):** 가까운 쪽 NA = −5.113 −0.088·dX −0.255·dY, 먼 쪽 NA = −0.099 −0.088·dX −0.255·dY. dX = E(X,H) − E(H,H), dY = E(H,Y) − E(H,H) (장벽, kcal/mol).
-- **보고만 하는 것 (판정에 쓰지 않음):** 이전 TL, rel2, K1_all과 새 D1 망의 같은 값, 단순 규칙의 판정 일치율, 상수 규칙과 더하기 예측(NA = 0)의 MAE, 채널별 MAE, 쪽별 MAE, 같은 형 행만으로 다시 낸 가까운 쪽 − 먼 쪽. 채널의 목표 오차(strain 1.0, inter 0.75, solv 0.5, 장벽 1.0)는 **사용자가 아직 확인하지 않은 제안**이다.
-- **바꾸지 않는 것:** D1XV2가 등록한 판정(H1)은 그 지시서대로 모든 행으로 하고, 이 지시서가 고치지 않는다.
+- **보고만 하는 것 (판정에 쓰지 않음):** 이전 TL, rel2, K1_all과 새 D1 망의 같은 값, 단순 규칙의 판정 일치율, 상수 규칙과 더하기 예측(NA = 0)의 MAE, 채널별 MAE, 쪽별 MAE, 같은 형 행의 채널별 가까운 쪽 − 먼 쪽. 채널의 목표 오차(strain 1.0, inter 0.75, solv 0.5, 장벽 1.0)는 **사용자가 아직 확인하지 않은 제안**이다.
+
+## D1XV2 등록의 수정: H1의 주 판정 (2026-12-23 15:27 KST, 사용자 결정)
+
+고치는 것은 D1XV2 등록(analysis/d1x/v2/results/prereg_d1xv2.json, commit 234f4e5, D-38)의 '주 판정'이다. D1XV2의 파일은 도는 잡이 매시간 sha256과 HEAD로 확인하므로 고치지 않고, 수정은 여기에만 적는다.
+
+- **처음 등록:** 주 판정은 D1XV2가 쓰는 새 행 전부로 한다.
+- **바꾼 뒤:** 주 판정은 그 가운데 (X,Y)의 DFT 라벨과 (X,H) 기준 라벨의 E/Z형이 같은 행만으로 한다. 형이 없는 행(아자이드와 니트릴 옥사이드는 모두)은 언제나 넣는다.
+- **그대로인 것:** 장벽 NA, core 안의 (가까운 쪽 평균 - 먼 쪽 평균)을 n1 n2/(n1+n2)로 가중 평균한 D, core bootstrap 10,000회(seed 20261222)의 95 % 구간 [L, U], U < 0 '확인', L > 0 '반대', 그 밖 '불분명', 두 쪽이 다 있는 core가 5개 미만이면 '불분명', 빼는 행의 기준. 코드도 등록된 v2_judge.py 그대로다.
+- **함께 적는 것:** 처음 등록한 대로 모든 행으로 낸 값과 판정(V_verdict.json)을 늘 나란히 적고, 형이 달라 뺀 행의 수를 쌍극자와 쪽마다 적는다. 두 판정이 다르면 다르다고 쓴다.
+- **까닭:** 장벽은 그 형 자신의 반응물에서 잰 값이라 두 형의 0점이 다르다(나이트론은 E형 반응물이 평균 4.2 kcal/mol 높다). 형이 섞인 행에서는 이 차이가 NA에 들어가 두 치환기가 서로 주는 영향과 구별되지 않는다.
+- **정할 때 알고 있던 것:** 새 105행은 계산 중이었고 라벨 파일은 없었다(origin/d1x = 234f4e5). 새 행의 값은 하나도 보지 않았다. v1에서 같은 두 계산을 한 값(아래)은 알고 있었다.
+- **v1에서의 값:** 같은 형 행만 −4.92 [−6.01, −3.86] (가까운 쪽 47행, 먼 쪽 33행, core 10개, 확인), 모든 행 −5.14 [−6.47, −3.41] (가까운 쪽 55행, 먼 쪽 39행, core 10개, 확인).
 ````
 
 ### `analysis/d1x/ez/ez_run.py`
@@ -446,12 +511,14 @@ efd089c5c4daba5a927d26abc4929b53c656bd2da8ed890c6ad9f00f5f229634  analysis/d1x/e
     python ez_run.py scan       # reactot: form of the xTB structure of every row -> todo.csv, donors.csv
     python ez_run.py status     # reactot: result of the rebuild -> results/forms.csv
     python ez_run.py gate       # reactot: gates of the token stage
-    python ez_run.py score      # reactot, only after D1XV2 step 5: results/S_score.json, S_score_rows.csv
+    python ez_run.py h1         # reactot, only after D1XV2 step 5: the amended primary test H1, no prediction used
+                                # -> results/H1_same_form.json, H1_rows.csv
+    python ez_run.py score      # reactot, only after D1XV2 step 5: h1, then results/S_score.json, S_score_rows.csv
 
 form = c or t = stereo_utils.config_tags on the dipole of a transition state (run_ts.analyse writes it as ts_dipole_config, for
 DFT labels and xTB structures alike); empty for dipoles without a substituent that can be E or Z. form of a D1 row = field 3 of
 its family key = form of its DFT label. Same-form rule: NA = E(X,Y) - E(X,H) - E(H,Y) + E(H,H) is computed only when (X,Y) and
-(X,H) have the same form; (H,Y) and (H,H) have none. Of the D1X v2 rows only the form is ever read before `score`.
+(X,H) have the same form; (H,Y) and (H,H) have none. No label of the D1X v2 rows is read before `h1` and `score`.
 Exit 3 = STOP.
 """
 from __future__ import annotations
@@ -645,10 +712,13 @@ def cmd_selftest():
     w = reg()
     flat = lambda d: np.concatenate([np.atleast_1d(np.asarray(v, float)) for v in d.values()])  # noqa: E731
     n_cross = sum(not ok for _, ok in v1_forms().values())
+    h1, h1_reg = v1_h1(), w["H1_amendment"]["v1_same_form"]
     if ref.keys() != w["v1_reference"].keys() or np.abs(flat(ref) - flat(w["v1_reference"])).max() > 0.011 \
             or np.abs(flat(coef) - flat(w["rule"]["coef"])).max() > 1e-4 or n_cross != w["v1_cross_form_rows"]:
         stop(f"selftest {ref}, cross-form rows {n_cross} != registered {w['v1_reference']}, {w['v1_cross_form_rows']}")
-    print("selftest ok", json.dumps(ref), "cross-form rows of v1", n_cross)
+    if any(h1[k] != h1_reg[k] for k in ("verdict", "cores", "n")) or max(abs(h1[k] - h1_reg[k]) for k in ("D", "lo", "hi")) > 0.011:
+        stop(f"selftest H1 on v1 {h1} != registered {h1_reg}")
+    print("selftest ok", json.dumps(ref), "cross-form rows of v1", n_cross, "| H1 on the same-form v1 rows", json.dumps(h1, ensure_ascii=False))
 
 
 # ------------------------------------------------------------------ inputs of the rebuild
@@ -818,20 +888,32 @@ def score_table(T, w):
         report_only=dict(calls={s: A[s] for s in (*SETS[1:], "rule")}, errors=rep,
                          by_side={k: {s: score_error(g.NA_barrier, g[f"NA_{s}_barrier"]) for s in (*SETS, "rule")} for k, g in T.groupby("side")},
                          TL_minus={s: mae_diff(y, T.NA_TL_barrier, T[f"NA_{s}_barrier"], core) for s in SETS[1:]},
-                         near_minus_far_same_form=J.near_minus_far(T),
                          channels={c: dict(mae_TL=score_error(T[f"NA_{c}"], T[f"NA_TL_{c}"])["mae"], mae_rule=score_error(T[f"NA_{c}"], T[f"NA_rule_{c}"])["mae"],
                                            target_not_confirmed=w["channel_targets_not_confirmed"][c]) for c in CH}))
 
 
 def scored_rows():
-    """D1X v2 rows that D1XV2 uses, with the form of the label; same_form as in v1"""
+    """D1X v2 rows that D1XV2 uses, with the forms of the (X,Y) and (X,H) labels; same_form as in v1"""
     D, lab, fam = pd.read_csv(V2RES / "V_na.csv"), label_forms(V2RES), family_forms()
     xh = pd.read_csv(V2 / "rows_v2.csv").set_index("job_id").rxn_XH
+    D["form_XY"], D["form_XH"] = [lab[j] for j in D.job_id], [fam[int(xh[j])] for j in D.job_id]
     D["same_form"] = [same_form(lab[j], xh[j], fam) for j in D.job_id]
     return D
 
 
-def cmd_score():
+# ------------------------------------------------------------------ H1: the primary test of D1XV2, amended before any new label
+def near_far(T):
+    """statistic and verdict of D1XV2 (v2_judge.py, unchanged) on the rows of T"""
+    r, g = J.near_minus_far(T), T.groupby("side").NA_barrier
+    return dict(verdict=J.verdict(r), **r, n={k: int(v) for k, v in g.size().items()}, mean_NA={k: float(v) for k, v in g.mean().items()})
+
+
+def v1_h1():
+    T, F = J.v1_rows(), v1_forms()
+    return near_far(T[[F[j][1] for j in T.job_id]])
+
+
+def cmd_h1():
     cmd_check()
     cmd_selftest()
     for f in ("V_verdict.json", "V_na.csv", "C_report.json"):
@@ -839,6 +921,36 @@ def cmd_score():
             stop(f"{f} missing: D1XV2 step 5 first")
     if not J.C.read_json(V2RES / "C_report.json")["all_pass"]:
         stop("D1XV2 gates (C_report.json) not passed")
+    D, V = scored_rows(), J.C.read_json(V2RES / "V_verdict.json")
+    S, every = D[D.same_form], near_far(D)
+    if every["verdict"] != V["verdict"] or every["cores"] != V["main"]["cores"] \
+            or (every["D"] is not None and max(abs(every[k] - V["main"][k]) for k in ("D", "lo", "hi")) > 1e-6):
+        stop("V_na.csv does not give the verdict in V_verdict.json")
+    rows = [dict(dipole=d, side=s, used=len(g), same_form=int(g.same_form.sum()), dropped=int((~g.same_form).sum()))
+            for (d, s), g in D.groupby([D.core.str.split("/").str[0], "side"])]
+    out = dict(spec="docs/specs/D1XEZ.md 6", at=time.strftime("%Y-%m-%dT%H:%M:%S%z"), primary_same_form=near_far(S), secondary_all_rows=every,
+               rows_by_dipole_side=rows, dropped_rows=D.loc[~D.same_form, ["job_id", "core", "side", "form_XY", "form_XH", "NA_barrier"]].to_dict("records"),
+               report_only=dict(channels_same_form={c: J.near_minus_far(S, f"NA_{c}") for c in CH3}), v1_same_form=v1_h1())
+    J.C.write_json(RES / "H1_same_form.json", out)
+    write_csv(RES / "H1_rows.csv", D)
+    show_h1(out)
+
+
+def text(r):
+    return "없음" if r["D"] is None else f"{r['D']:.2f} [{r['lo']:.2f}, {r['hi']:.2f}]"
+
+
+def show_h1(o):
+    line = lambda r: f"가까운 쪽 - 먼 쪽 = {text(r)}, core {r['cores']}개 -> {r['verdict']} | 가까운 쪽 {r['n'].get('near', 0)}행, 먼 쪽 {r['n'].get('far', 0)}행"  # noqa: E731
+    print("H1 주 판정 (같은 형 행만):", line(o["primary_same_form"]))
+    print("H1 나란히 적는 값 (모든 행):", line(o["secondary_all_rows"]))
+    print("형이 달라 뺀 행 / D1XV2가 쓴 행:", {f"{r['dipole']} {r['side']}": f"{r['dropped']}/{r['used']}" for r in o["rows_by_dipole_side"]})
+    print("보고만, 같은 형 행의 채널별 차이:", {c: text(v) for c, v in o["report_only"]["channels_same_form"].items()})
+    print("v1의 같은 형 행:", line(o["v1_same_form"]))
+
+
+def cmd_score():
+    cmd_h1()
     P = J.C.read_json(RES / "P_report.json")
     if J.C.sha256(RES / "pred_rows.csv") != P["sha256"]["pred_rows.csv"] or not committed(RES / "pred_rows.csv"):
         stop("pred_rows.csv is not the committed prediction")
@@ -862,21 +974,19 @@ def cmd_score():
 
 
 def show(o):
-    f = lambda r: "없음" if r["D"] is None else f"{r['D']:.2f} [{r['lo']:.2f}, {r['hi']:.2f}]"  # noqa: E731
     a, h, r = o["A0"], o["H3"], o["report_only"]
     print("행:", o["n"])
     if a["agreement"] is not None:
         print(f"A0 {a['verdict']}: {a['n_right']}/{a['n_calls']} = {a['agreement']:.3f} [{a['lo']:.3f}, {a['hi']:.3f}], 보류 {a['hold_share']:.2f}")
-    print(f"H3 {h['verdict']}: MAE TL {h['mae_TL']:.2f}, 단순 규칙 {h['mae_rule']:.2f}, 차이 {f(h)}, core {h['cores']}개")
+    print(f"H3 {h['verdict']}: MAE TL {h['mae_TL']:.2f}, 단순 규칙 {h['mae_rule']:.2f}, 차이 {text(h)}, core {h['cores']}개")
     print("보고만, 판정 일치:", {s: f"{c['n_right']}/{c['n_calls']}" for s, c in r["calls"].items()})
     print("보고만, 장벽 NA MAE:", {s: round(e["mae"], 2) for s, e in r["errors"].items()})
-    print("보고만, TL과의 MAE 차이:", {s: f(v) for s, v in r["TL_minus"].items()})
-    print("보고만, 같은 형 행만의 가까운 쪽 - 먼 쪽:", f(r["near_minus_far_same_form"]))
+    print("보고만, TL과의 MAE 차이:", {s: text(v) for s, v in r["TL_minus"].items()})
     print("보고만, 채널 NA MAE (TL, 단순 규칙, 확인 전 목표):", {c: (round(v["mae_TL"], 2), round(v["mae_rule"], 2), v["target_not_confirmed"]) for c, v in r["channels"].items()})
 
 
 if __name__ == "__main__":
-    CMD = dict(check=cmd_check, selftest=cmd_selftest, prep=cmd_prep, scan=cmd_scan, status=cmd_status, gate=cmd_gate, score=cmd_score)
+    CMD = dict(check=cmd_check, selftest=cmd_selftest, prep=cmd_prep, scan=cmd_scan, status=cmd_status, gate=cmd_gate, h1=cmd_h1, score=cmd_score)
     if len(sys.argv) != 2 or sys.argv[1] not in CMD:
         raise SystemExit(__doc__)
     CMD[sys.argv[1]]()

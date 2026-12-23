@@ -7,12 +7,14 @@
     python ez_run.py scan       # reactot: form of the xTB structure of every row -> todo.csv, donors.csv
     python ez_run.py status     # reactot: result of the rebuild -> results/forms.csv
     python ez_run.py gate       # reactot: gates of the token stage
-    python ez_run.py score      # reactot, only after D1XV2 step 5: results/S_score.json, S_score_rows.csv
+    python ez_run.py h1         # reactot, only after D1XV2 step 5: the amended primary test H1, no prediction used
+                                # -> results/H1_same_form.json, H1_rows.csv
+    python ez_run.py score      # reactot, only after D1XV2 step 5: h1, then results/S_score.json, S_score_rows.csv
 
 form = c or t = stereo_utils.config_tags on the dipole of a transition state (run_ts.analyse writes it as ts_dipole_config, for
 DFT labels and xTB structures alike); empty for dipoles without a substituent that can be E or Z. form of a D1 row = field 3 of
 its family key = form of its DFT label. Same-form rule: NA = E(X,Y) - E(X,H) - E(H,Y) + E(H,H) is computed only when (X,Y) and
-(X,H) have the same form; (H,Y) and (H,H) have none. Of the D1X v2 rows only the form is ever read before `score`.
+(X,H) have the same form; (H,Y) and (H,H) have none. No label of the D1X v2 rows is read before `h1` and `score`.
 Exit 3 = STOP.
 """
 from __future__ import annotations
@@ -206,10 +208,13 @@ def cmd_selftest():
     w = reg()
     flat = lambda d: np.concatenate([np.atleast_1d(np.asarray(v, float)) for v in d.values()])  # noqa: E731
     n_cross = sum(not ok for _, ok in v1_forms().values())
+    h1, h1_reg = v1_h1(), w["H1_amendment"]["v1_same_form"]
     if ref.keys() != w["v1_reference"].keys() or np.abs(flat(ref) - flat(w["v1_reference"])).max() > 0.011 \
             or np.abs(flat(coef) - flat(w["rule"]["coef"])).max() > 1e-4 or n_cross != w["v1_cross_form_rows"]:
         stop(f"selftest {ref}, cross-form rows {n_cross} != registered {w['v1_reference']}, {w['v1_cross_form_rows']}")
-    print("selftest ok", json.dumps(ref), "cross-form rows of v1", n_cross)
+    if any(h1[k] != h1_reg[k] for k in ("verdict", "cores", "n")) or max(abs(h1[k] - h1_reg[k]) for k in ("D", "lo", "hi")) > 0.011:
+        stop(f"selftest H1 on v1 {h1} != registered {h1_reg}")
+    print("selftest ok", json.dumps(ref), "cross-form rows of v1", n_cross, "| H1 on the same-form v1 rows", json.dumps(h1, ensure_ascii=False))
 
 
 # ------------------------------------------------------------------ inputs of the rebuild
@@ -379,20 +384,32 @@ def score_table(T, w):
         report_only=dict(calls={s: A[s] for s in (*SETS[1:], "rule")}, errors=rep,
                          by_side={k: {s: score_error(g.NA_barrier, g[f"NA_{s}_barrier"]) for s in (*SETS, "rule")} for k, g in T.groupby("side")},
                          TL_minus={s: mae_diff(y, T.NA_TL_barrier, T[f"NA_{s}_barrier"], core) for s in SETS[1:]},
-                         near_minus_far_same_form=J.near_minus_far(T),
                          channels={c: dict(mae_TL=score_error(T[f"NA_{c}"], T[f"NA_TL_{c}"])["mae"], mae_rule=score_error(T[f"NA_{c}"], T[f"NA_rule_{c}"])["mae"],
                                            target_not_confirmed=w["channel_targets_not_confirmed"][c]) for c in CH}))
 
 
 def scored_rows():
-    """D1X v2 rows that D1XV2 uses, with the form of the label; same_form as in v1"""
+    """D1X v2 rows that D1XV2 uses, with the forms of the (X,Y) and (X,H) labels; same_form as in v1"""
     D, lab, fam = pd.read_csv(V2RES / "V_na.csv"), label_forms(V2RES), family_forms()
     xh = pd.read_csv(V2 / "rows_v2.csv").set_index("job_id").rxn_XH
+    D["form_XY"], D["form_XH"] = [lab[j] for j in D.job_id], [fam[int(xh[j])] for j in D.job_id]
     D["same_form"] = [same_form(lab[j], xh[j], fam) for j in D.job_id]
     return D
 
 
-def cmd_score():
+# ------------------------------------------------------------------ H1: the primary test of D1XV2, amended before any new label
+def near_far(T):
+    """statistic and verdict of D1XV2 (v2_judge.py, unchanged) on the rows of T"""
+    r, g = J.near_minus_far(T), T.groupby("side").NA_barrier
+    return dict(verdict=J.verdict(r), **r, n={k: int(v) for k, v in g.size().items()}, mean_NA={k: float(v) for k, v in g.mean().items()})
+
+
+def v1_h1():
+    T, F = J.v1_rows(), v1_forms()
+    return near_far(T[[F[j][1] for j in T.job_id]])
+
+
+def cmd_h1():
     cmd_check()
     cmd_selftest()
     for f in ("V_verdict.json", "V_na.csv", "C_report.json"):
@@ -400,6 +417,36 @@ def cmd_score():
             stop(f"{f} missing: D1XV2 step 5 first")
     if not J.C.read_json(V2RES / "C_report.json")["all_pass"]:
         stop("D1XV2 gates (C_report.json) not passed")
+    D, V = scored_rows(), J.C.read_json(V2RES / "V_verdict.json")
+    S, every = D[D.same_form], near_far(D)
+    if every["verdict"] != V["verdict"] or every["cores"] != V["main"]["cores"] \
+            or (every["D"] is not None and max(abs(every[k] - V["main"][k]) for k in ("D", "lo", "hi")) > 1e-6):
+        stop("V_na.csv does not give the verdict in V_verdict.json")
+    rows = [dict(dipole=d, side=s, used=len(g), same_form=int(g.same_form.sum()), dropped=int((~g.same_form).sum()))
+            for (d, s), g in D.groupby([D.core.str.split("/").str[0], "side"])]
+    out = dict(spec="docs/specs/D1XEZ.md 6", at=time.strftime("%Y-%m-%dT%H:%M:%S%z"), primary_same_form=near_far(S), secondary_all_rows=every,
+               rows_by_dipole_side=rows, dropped_rows=D.loc[~D.same_form, ["job_id", "core", "side", "form_XY", "form_XH", "NA_barrier"]].to_dict("records"),
+               report_only=dict(channels_same_form={c: J.near_minus_far(S, f"NA_{c}") for c in CH3}), v1_same_form=v1_h1())
+    J.C.write_json(RES / "H1_same_form.json", out)
+    write_csv(RES / "H1_rows.csv", D)
+    show_h1(out)
+
+
+def text(r):
+    return "없음" if r["D"] is None else f"{r['D']:.2f} [{r['lo']:.2f}, {r['hi']:.2f}]"
+
+
+def show_h1(o):
+    line = lambda r: f"가까운 쪽 - 먼 쪽 = {text(r)}, core {r['cores']}개 -> {r['verdict']} | 가까운 쪽 {r['n'].get('near', 0)}행, 먼 쪽 {r['n'].get('far', 0)}행"  # noqa: E731
+    print("H1 주 판정 (같은 형 행만):", line(o["primary_same_form"]))
+    print("H1 나란히 적는 값 (모든 행):", line(o["secondary_all_rows"]))
+    print("형이 달라 뺀 행 / D1XV2가 쓴 행:", {f"{r['dipole']} {r['side']}": f"{r['dropped']}/{r['used']}" for r in o["rows_by_dipole_side"]})
+    print("보고만, 같은 형 행의 채널별 차이:", {c: text(v) for c, v in o["report_only"]["channels_same_form"].items()})
+    print("v1의 같은 형 행:", line(o["v1_same_form"]))
+
+
+def cmd_score():
+    cmd_h1()
     P = J.C.read_json(RES / "P_report.json")
     if J.C.sha256(RES / "pred_rows.csv") != P["sha256"]["pred_rows.csv"] or not committed(RES / "pred_rows.csv"):
         stop("pred_rows.csv is not the committed prediction")
@@ -423,21 +470,19 @@ def cmd_score():
 
 
 def show(o):
-    f = lambda r: "없음" if r["D"] is None else f"{r['D']:.2f} [{r['lo']:.2f}, {r['hi']:.2f}]"  # noqa: E731
     a, h, r = o["A0"], o["H3"], o["report_only"]
     print("행:", o["n"])
     if a["agreement"] is not None:
         print(f"A0 {a['verdict']}: {a['n_right']}/{a['n_calls']} = {a['agreement']:.3f} [{a['lo']:.3f}, {a['hi']:.3f}], 보류 {a['hold_share']:.2f}")
-    print(f"H3 {h['verdict']}: MAE TL {h['mae_TL']:.2f}, 단순 규칙 {h['mae_rule']:.2f}, 차이 {f(h)}, core {h['cores']}개")
+    print(f"H3 {h['verdict']}: MAE TL {h['mae_TL']:.2f}, 단순 규칙 {h['mae_rule']:.2f}, 차이 {text(h)}, core {h['cores']}개")
     print("보고만, 판정 일치:", {s: f"{c['n_right']}/{c['n_calls']}" for s, c in r["calls"].items()})
     print("보고만, 장벽 NA MAE:", {s: round(e["mae"], 2) for s, e in r["errors"].items()})
-    print("보고만, TL과의 MAE 차이:", {s: f(v) for s, v in r["TL_minus"].items()})
-    print("보고만, 같은 형 행만의 가까운 쪽 - 먼 쪽:", f(r["near_minus_far_same_form"]))
+    print("보고만, TL과의 MAE 차이:", {s: text(v) for s, v in r["TL_minus"].items()})
     print("보고만, 채널 NA MAE (TL, 단순 규칙, 확인 전 목표):", {c: (round(v["mae_TL"], 2), round(v["mae_rule"], 2), v["target_not_confirmed"]) for c, v in r["channels"].items()})
 
 
 if __name__ == "__main__":
-    CMD = dict(check=cmd_check, selftest=cmd_selftest, prep=cmd_prep, scan=cmd_scan, status=cmd_status, gate=cmd_gate, score=cmd_score)
+    CMD = dict(check=cmd_check, selftest=cmd_selftest, prep=cmd_prep, scan=cmd_scan, status=cmd_status, gate=cmd_gate, h1=cmd_h1, score=cmd_score)
     if len(sys.argv) != 2 or sys.argv[1] not in CMD:
         raise SystemExit(__doc__)
     CMD[sys.argv[1]]()
