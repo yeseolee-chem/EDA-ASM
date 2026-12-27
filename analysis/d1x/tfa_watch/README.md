@@ -1,0 +1,39 @@
+# D1XALL W-1 — 반응 하나에 8시간 제한
+
+지시서 `docs/specs/D1XALL.md`에서 벗어난 점이다. DECISIONS.md에는 D1XALL 몫의 행(D-46)만 둘 수 있어서 여기에 적는다. 사용자 승인: 2026-12-28 "추천 옵션으로 진행".
+
+## 왜
+
+- chunk 4(묶음 0)의 TX047902는 2026-12-27 10:45에 전이상태 확인용 정방향·역방향 최적화를 마쳤다. 그 뒤로 파일을 하나도 쓰지 않고 python 한 스레드만 100 %로 돌았다. 12-28 00:12에는 13.7시간째였다.
+- 그때까지 끝난 3,385행의 반응 시간(`deploy_times.json`)은 중앙값 9.5분, 99 % 56분, 최대 2.4시간이었다.
+- `analysis/deploy/g2_deploy.py`에는 반응 하나의 시간 제한이 없다. 이런 반응이 하나 있으면 일어나는 일:
+  1. 그 일꾼은 48시간 한도까지 남는 코어를 놀린다.
+  2. chunk가 끝나지 않아 그 block의 토큰 단계가 시작되지 않는다.
+  3. 다음 일꾼이 같은 행에서 다시 멈춘다.
+  4. 네 번 끝나지 못하면 `all_run.py take`가 STOP을 써서 계산 전체가 멈춘다.
+
+## 규칙
+
+- D1XALL block(`$A/bNN/run`)의 반응이 **8시간 이상** 돌면 다음과 같이 처리한다.
+  - `g2lf_final/<rxn_id>/.fail_timeout`을 쓰고, 그 반응과 딸린 프로세스를 끝낸다.
+  - 그 행은 failed(구조 없음)가 된다. 다시 계산하지 않고, 다른 전이상태로 채우지도 않는다.
+- 4시간 이상 돈 반응은 기록만 한다.
+- 다른 폴더의 g2_deploy와 사용자의 다른 잡은 건드리지 않는다.
+- 등록된 `analysis/d1x/tfa/`와 `analysis/deploy/` 파일은 바꾸지 않았다.
+
+## 어떻게
+
+- `kill_long.sh`: 한 노드에서 위 규칙을 실행한다(`srun --overlap`으로 그 노드의 d1all 잡 안에서).
+- `watch.slurm`(잡 이름 `d1all_watch`)은 일꾼이면서 감시를 함께 맡는다.
+  - 등록된 `work.slurm`을 그대로 돌린다. `CAP=0`이라서 다른 일꾼은 내지 않는다.
+  - 옆에서 30분마다, d1all 잡이 도는 모든 노드에 `kill_long.sh`를 돌린다.
+  - 다음 감시 잡은 시작할 때 `afterany`로 미리 낸다.
+- 일꾼 수는 `W_RUN` = 9(일반 일꾼)에 감시 일꾼 1을 더한 10이다.
+- 기록: `$A/watch/watch.log`, `$A/logs/d1all_watch_<job>.out`.
+
+## 조절
+
+| 하고 싶은 것 | 명령 |
+|---|---|
+| 감시를 멈추기 | `touch $A/ctl/WATCH_OFF`. 지금 감시 일꾼이 맡은 일을 끝내면 다음 감시 잡을 내지 않는다 |
+| HOLD나 STOP 뒤 다시 시작하기 | 5절의 `sbatch` 한 줄에 더해 `sbatch -p cpu1,cpu2 --exclude=n116 analysis/d1x/tfa_watch/watch.slurm` |
