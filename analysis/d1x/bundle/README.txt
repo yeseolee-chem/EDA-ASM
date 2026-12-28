@@ -26,8 +26,15 @@ D1X 번들 — 다른 계정에서 D1XALL·D1XREST 계산의 한 몫을 돌리�
    squeue -u $USER
    멈춘 까닭: cat d1xb/tmp/d1x/tfa/ctl/STOP d1xb/tmp/d1x/tfr/ctl/STOP
 
-5. 끝나면
-   d1xb/tmp/d1x/d1xb_part<번호>_results.tar(약 1 GB)가 생긴다. 이 파일을 원래 계정으로 옮긴다.
+5. 끝나면 (저절로 된다)
+   계산이 모두 끝나면 감시 일꾼의 다음 잡(afterany)이 결과를 한 파일로 묶는다.
+     d1xb/tmp/d1x/d1xb_part<번호>_results.tar.gz         (약 1 GB: 이 몫의 block, 큐, 기록, forms_all, tokens_all)
+     d1xb/tmp/d1x/d1xb_part<번호>_results.tar.gz.sha256
+   두 파일을 원래 계정으로 옮긴다(예: /gpfs/tmp_cpu2/yeseo1ee/d1xb/in/). 그 계정에서 이렇게 합친다.
+     cd /gpfs/home1/yeseo1ee/projects/eda-asm-prediction-d1x
+     sbatch -p cpu1,cpu2 analysis/d1x/bundle/merge.slurm /gpfs/tmp_cpu2/yeseo1ee/d1xb/in/d1xb_part<번호>_results.tar.gz
+   마지막 몫이 합쳐지면 그 잡이 두 계산의 final(forms_all, tokens_all)을 여섯 몫 전부로 다시 만든다.
+   합치기가 끝나면 그 계정의 d1xb/ 폴더는 지워도 된다.
 
 조절
    일꾼 줄이기·늘리기   echo 4 > d1xb/tmp/d1x/tfa/ctl/W_RUN   (tfr/ctl/W_RUN도 같다. 기본 9, 감시 일꾼까지 10)

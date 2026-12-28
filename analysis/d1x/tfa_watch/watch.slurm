@@ -52,10 +52,13 @@ fill() {    # keep W_RUN workers of the phase in the queue, as their own top_up 
         log "fill: $name worker $out submitted ($((n + 1)) of $want)"; k=$((k + 1))
     done
 }
-pack_part() {   # bundle accounts only ($D/PART): the results of this part in one tar, to be moved back
+pack_part() {   # bundle accounts only ($D/PART): all results of this part in one tar.gz (+ .sha256), to be moved back and merged
     local k out f a=() b=(); k=$(tr -dc 0-9 < "$D/PART" 2> /dev/null); [ -n "$k" ] || return 0
-    out=$D/d1xb_part${k}_results.tar; [ -s "$out" ] && return 0
-    for f in PART tfa/queue tfr/queue tfa/logs tfr/logs tfa/watch tfa/progress.txt tfr/progress.txt \
+    out=$D/d1xb_part${k}_results.tar.gz; [ -s "$out" ] && return 0
+    { echo "D1X bundle part $k, packed $(date '+%F %T') on $(hostname -s) by job $ID, folder $D"
+      echo "code $(git -C "$WT" log --format='%h %s' -1 | cat), built from $(cat "$D/../../SOURCE_HEAD" 2> /dev/null)"
+      cat "$D/tfa/progress.txt" "$D/tfr/progress.txt" 2> /dev/null; } > "$D/MANIFEST.txt"
+    for f in PART MANIFEST.txt tfa/queue tfr/queue tfa/logs tfr/logs tfa/watch tfa/progress.txt tfr/progress.txt \
              $(awk -F, -v k="$k" 'NR > 1 && $3 == k {printf "%s/b%02d\n", $1, $2}' "$WT/analysis/d1x/bundle/parts.csv"); do
         [ -e "$D/$f" ] && a+=("$f")
     done
@@ -63,12 +66,16 @@ pack_part() {   # bundle accounts only ($D/PART): the results of this part in on
              analysis/d1x/tfr/results/forms_all.csv.gz analysis/d1x/tfr/results/tokens_all.csv.gz; do
         [ -e "$WT/$f" ] && b+=("$f")
     done
-    tar -cf "$out.tmp" --exclude='*/run/g2ref' -C "$D" "${a[@]}" -C "$WT" "${b[@]}" && mv "$out.tmp" "$out" && log "results packed: $out"
+    tar -cf - --exclude='*/run/g2ref' -C "$D" "${a[@]}" -C "$WT" "${b[@]}" | if command -v pigz > /dev/null; then pigz -p 4; else gzip; fi > "$out.tmp"
+    local rc=("${PIPESTATUS[@]}")
+    [ "${rc[0]}" = 0 ] && [ "${rc[1]}" = 0 ] || { log "results not packed: tar ${rc[0]}, gzip ${rc[1]}"; rm -f "$out.tmp"; return 1; }
+    mv "$out.tmp" "$out" && (cd "$D" && sha256sum "$(basename "$out")" > "$out.sha256") && log "results packed: $out ($(du -h "$out" | cut -f1))"
 }
 watch() {
     local j n
     while true; do
-        fill "$(phase)"
+        [ -e "$D/tfa/queue/done/final" ] || fill tfa       # tfa too after the turn: its token stages and final may be left
+        [ "$(phase)" = tfr ] && fill tfr
         squeue -h -u "$USER" -t R -o '%j %A %N' | awk '$1 == "d1all" || $1 == "d1rest" || $1 == "d1all_watch" {print $2, $3}' | sort -k2,2 -u |
         while read -r j n; do                                     # one job per node: kill_long.sh sees all processes there
             env -i HOME="$HOME" USER="$USER" LOGNAME="$USER" PATH=/usr/bin:/bin LANG=C \
