@@ -35,9 +35,40 @@ quit() {    # why this watch ends now, if it does
     for f in STOP HOLD; do [ -e "$D/$p/ctl/$f" ] && { echo "$p/ctl/$f"; return 0; }; done
     return 1
 }
+fill() {    # keep W_RUN workers of the phase in the queue, as their own top_up does; covers the case that all ended at once
+    local p=$1 name want open n all out k=0
+    case $p in tfa) name=d1all ;; tfr) name=d1rest ;; *) return ;; esac
+    [ -e "$D/$p/ctl/STOP" ] || [ -e "$D/$p/ctl/HOLD" ] && return
+    want=$(tr -dc 0-9 < "$D/$p/ctl/W_RUN" 2> /dev/null); want=${want:-8}
+    open=$( (source /home1/yeseo1ee/miniconda3/etc/profile.d/conda.sh; conda activate reactot || exit 1
+             cd "$WT" && if [ "$p" = tfa ]; then python analysis/d1x/tfa/all_run.py open; else D1XALL_SCRATCH=$D/tfr python analysis/d1x/tfr/rest_run.py open; fi) | tail -1)
+    [[ "$open" =~ ^[0-9]+$ ]] || return
+    [ "$want" -le "$open" ] || want=$open
+    while [ $k -lt 10 ]; do
+        n=$(squeue -h -u "$USER" -n "$name" -o %A | wc -w); all=$(squeue -h -u "$USER" -r -o %A | wc -w)
+        [ "$n" -lt "$want" ] && [ "$all" -lt 19 ] || return
+        out=$(env -i HOME="$HOME" USER="$USER" LOGNAME="$USER" PATH=/usr/bin:/bin LANG=C WT="$WT" sbatch --parsable -p cpu1,cpu2 \
+              --cpus-per-task=24 --mem=96G --exclude="$(excl)" "$WT/analysis/d1x/$p/jobs/work.slurm" 2>&1) || { log "fill: not submitted: $out"; return; }
+        log "fill: $name worker $out submitted ($((n + 1)) of $want)"; k=$((k + 1))
+    done
+}
+pack_part() {   # bundle accounts only ($D/PART): the results of this part in one tar, to be moved back
+    local k out f a=() b=(); k=$(tr -dc 0-9 < "$D/PART" 2> /dev/null); [ -n "$k" ] || return 0
+    out=$D/d1xb_part${k}_results.tar; [ -s "$out" ] && return 0
+    for f in PART tfa/queue tfr/queue tfa/logs tfr/logs tfa/watch tfa/progress.txt tfr/progress.txt \
+             $(awk -F, -v k="$k" 'NR > 1 && $3 == k {printf "%s/b%02d\n", $1, $2}' "$WT/analysis/d1x/bundle/parts.csv"); do
+        [ -e "$D/$f" ] && a+=("$f")
+    done
+    for f in analysis/d1x/tfa/results/forms_all.csv.gz analysis/d1x/tfa/results/tokens_all.csv.gz \
+             analysis/d1x/tfr/results/forms_all.csv.gz analysis/d1x/tfr/results/tokens_all.csv.gz; do
+        [ -e "$WT/$f" ] && b+=("$f")
+    done
+    tar -cf "$out.tmp" --exclude='*/run/g2ref' -C "$D" "${a[@]}" -C "$WT" "${b[@]}" && mv "$out.tmp" "$out" && log "results packed: $out"
+}
 watch() {
     local j n
     while true; do
+        fill "$(phase)"
         squeue -h -u "$USER" -t R -o '%j %A %N' | awk '$1 == "d1all" || $1 == "d1rest" || $1 == "d1all_watch" {print $2, $3}' | sort -k2,2 -u |
         while read -r j n; do                                     # one job per node: kill_long.sh sees all processes there
             env -i HOME="$HOME" USER="$USER" LOGNAME="$USER" PATH=/usr/bin:/bin LANG=C \
@@ -46,7 +77,7 @@ watch() {
         sleep 1800
     done
 }
-why=$(quit) && { log "WATCH END $why"; exit 0; }
+why=$(quit) && { [ "$why" = "nothing left" ] && pack_part; log "WATCH END $why"; exit 0; }
 [ -z "$(squeue -h -u "$USER" -n d1all_watch -t PD,R -o %A | grep -vx "$ID")" ] || { log "WATCH END another watch job is in the queue"; exit 0; }
 [ -e "$D/tfa/ctl/bad_nodes/$(hostname -s)" ] || [ -e "$D/tfr/ctl/bad_nodes/$(hostname -s)" ] && { log "WATCH END this node gave errors, moved to $(sub)"; exit 0; }
 nxt=$(sub --dependency=afterany:"$ID") || nxt=""
@@ -57,6 +88,7 @@ CAP=0 bash "$WT/analysis/d1x/$p/jobs/work.slurm"; rc=$?
 kill "$wp" 2> /dev/null
 log "worker part ($p) ended, rc $rc, after $((($(date +%s) - T0) / 60)) min"
 if why=$(quit); then
+    [ "$why" = "nothing left" ] && pack_part
     [ -n "$nxt" ] && scancel "$nxt"; log "WATCH END $why, successor ${nxt:-none} cancelled"
 elif [ $(($(date +%s) - T0)) -lt 3600 ] && [ -n "$nxt" ]; then
     scancel "$nxt"; nxt=$(sub --begin=now+1hour); log "the worker part was short: successor $nxt starts in an hour"
