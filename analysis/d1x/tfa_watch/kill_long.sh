@@ -1,10 +1,10 @@
 #!/bin/bash
-# analysis/d1x/tfa_watch/kill_long.sh - D1XALL W-1 (README.md). Runs on one node, inside a d1all job (srun --overlap).
-# A reaction of a D1XALL block (the g2_deploy.py "one" process that "pool" started, --out $A/bNN/run) that has run
-# LIMIT_H hours or more gets the marker .fail_timeout in g2lf_final/<rxn_id> and is ended with all its children: the
+# analysis/d1x/tfa_watch/kill_long.sh - W-1 (README.md). Runs on one node, inside a d1all or d1rest job (srun --overlap).
+# A reaction of a D1XALL or D1XREST block (the g2_deploy.py "one" process that "pool" started, --out tfa/bNN/run or
+# tfr/bNN/run) that has run LIMIT_H hours or more gets the marker .fail_timeout in g2lf_final/<rxn_id> and is ended with all its children: the
 # pool then reads it as failed and never starts it again. From WARN_H hours on a reaction is only written to the log.
 set -u
-A=${D1XALL_SCRATCH:-/gpfs/tmp_cpu2/yeseo1ee/d1x/tfa}; LIMIT_H=${LIMIT_H:-8}; WARN_H=${WARN_H:-4}
+D=/gpfs/tmp_cpu2/yeseo1ee/d1x; LIMIT_H=${LIMIT_H:-8}; WARN_H=${WARN_H:-4}
 host=$(hostname -s); now=$(date '+%F %T')
 kids() { local c; for c in $(pgrep -P "$1"); do echo "$c"; kids "$c"; done; }
 for pid in $(pgrep -u "$USER" -f 'analysis/deploy/g2_deploy.py one '); do
@@ -16,7 +16,7 @@ for pid in $(pgrep -u "$USER" -f 'analysis/deploy/g2_deploy.py one '); do
         [ "${arg[i]}" = one ] && T=${arg[i + 1]:-}
         [ "${arg[i]}" = --out ] && root=${arg[i + 1]:-}
     done
-    [[ $T =~ ^TX[0-9]+$ && $root =~ ^$A/b[0-9]{2}/run$ ]] || continue          # D1XALL reactions only
+    [[ $T =~ ^TX[0-9]+$ && $root =~ ^$D/(tfa|tfr)/b[0-9]{2}/run$ ]] || continue    # D1XALL and D1XREST reactions only
     et=$(ps -o etimes= -p "$pid" | tr -d ' '); [ -n "$et" ] || continue
     h=$(awk -v s="$et" 'BEGIN {printf "%.1f", s / 3600}')
     [ "$et" -ge $((WARN_H * 3600)) ] || continue

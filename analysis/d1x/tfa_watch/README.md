@@ -37,3 +37,11 @@
 |---|---|
 | 감시를 멈추기 | `touch $A/ctl/WATCH_OFF`. 지금 감시 일꾼이 맡은 일을 끝내면 다음 감시 잡을 내지 않는다 |
 | HOLD나 STOP 뒤 다시 시작하기 | 5절의 `sbatch` 한 줄에 더해 `sbatch -p cpu1,cpu2 --exclude=n116 analysis/d1x/tfa_watch/watch.slurm` |
+
+## D1XREST에도 적용 (2026-12-28)
+
+- D1XREST(`docs/specs/D1XREST.md`, D-47)는 D1XALL과 같은 g2_deploy를 쓴다. 그래서 같은 규칙을 적용한다. 등록된 `analysis/d1x/tfr/` 파일은 바꾸지 않았다.
+- `kill_long.sh`는 `tfa/bNN/run`과 `tfr/bNN/run`의 반응을 함께 본다. `watch.slurm`은 `d1all`과 `d1rest` 일꾼이 도는 노드를 모두 본다.
+- 감시 일꾼은 D1XALL의 마지막 chunk가 나갈 때까지는 `tfa/jobs/work.slurm`을 돌린다. 그 뒤로는 `tfr/jobs/work.slurm`을 돌린다. 둘 다 `CAP=0`이고, 판단은 `tfr/rest_run.py turn`으로 한다.
+- 일꾼 수는 D1XREST에서도 `W_RUN` = 9에 감시 일꾼 1을 더한 10이다.
+- 감시는 D1XREST의 `final`이 생기면 끝난다. 그 전이라도 하던 계산의 `ctl/STOP`이나 `ctl/HOLD`가 생기면 끝난다.

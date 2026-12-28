@@ -5,41 +5,57 @@
 #SBATCH --mem=96G
 #SBATCH --no-requeue
 #SBATCH --output=/gpfs/tmp_cpu2/yeseo1ee/d1x/tfa/logs/%x_%j.out
-# analysis/d1x/tfa_watch/watch.slurm - D1XALL W-1 (README.md): one worker that also watches. It runs the registered
-# analysis/d1x/tfa/jobs/work.slurm unchanged, with CAP=0 so that it submits no other worker (the d1all workers keep their
-# own number at W_RUN), and beside it, every 30 min, kill_long.sh on every node with a d1all job. Its successor is
-# submitted at the start (afterany), so the watch goes on after an end at the wall clock too.
+# analysis/d1x/tfa_watch/watch.slurm - W-1 (README.md): one worker that also watches. It runs a registered worker unchanged,
+# with CAP=0 so that it submits no other worker (the d1all and d1rest workers keep their own number at W_RUN):
+# tfa/jobs/work.slurm (D1XALL) until D1XALL has given out its last chunk, then tfr/jobs/work.slurm (D1XREST). Beside it,
+# every 30 min, kill_long.sh on every node with a d1all or d1rest job. Its successor is submitted at the start (afterany),
+# so the watch goes on after an end at the wall clock too.
 set -u
 WT=${WT:-/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-d1x}; export WT
-A=/gpfs/tmp_cpu2/yeseo1ee/d1x/tfa; W=$WT/analysis/d1x/tfa_watch; ID=${SLURM_JOB_ID:?}; T0=$(date +%s)
+D=/gpfs/tmp_cpu2/yeseo1ee/d1x; W=$WT/analysis/d1x/tfa_watch; ID=${SLURM_JOB_ID:?}; T0=$(date +%s)
 log() { echo "$(date '+%F %T') $*"; }
-quit() { local f; for f in queue/done/final ctl/STOP ctl/HOLD ctl/WATCH_OFF; do [ -e "$A/$f" ] && { echo "$f"; return 0; }; done; return 1; }
+turn() (    # "go" once D1XALL has given out its last chunk (tfr/rest_run.py turn reads the D1XALL queue, writes nothing)
+    source /home1/yeseo1ee/miniconda3/etc/profile.d/conda.sh; conda activate reactot || exit 1
+    cd "$WT" && D1XALL_SCRATCH=$D/tfr PYTHONDONTWRITEBYTECODE=1 python analysis/d1x/tfr/rest_run.py turn | tail -1
+)
+phase() {   # the calculation this worker works on: tfa, tfr or none
+    if [ ! -e "$D/tfa/queue/done/final" ] && { [ ! -d "$D/tfr/queue" ] || [ "$(turn)" != go ]; }; then echo tfa
+    elif [ -d "$D/tfr/queue" ] && [ ! -e "$D/tfr/queue/done/final" ]; then echo tfr
+    else echo none; fi
+}
+excl() { { echo n116; ls "$D/tfa/ctl/bad_nodes" 2> /dev/null; ls "$D/tfr/ctl/bad_nodes" 2> /dev/null; } | sort -u | paste -sd,; }
 sub() {
-    local x; x=$( (echo n116; ls "$A/ctl/bad_nodes") | paste -sd,)
     env -i HOME="$HOME" USER="$USER" LOGNAME="$USER" PATH=/usr/bin:/bin LANG=C WT="$WT" \
-        sbatch --parsable -p cpu1,cpu2 --exclude="$x" "$@" "$W/watch.slurm"
+        sbatch --parsable -p cpu1,cpu2 --exclude="$(excl)" "$@" "$W/watch.slurm"
+}
+quit() {    # why this watch ends now, if it does
+    local p f
+    [ -e "$D/tfa/ctl/WATCH_OFF" ] && { echo WATCH_OFF; return 0; }
+    p=$(phase); [ "$p" = none ] && { echo "nothing left"; return 0; }
+    for f in STOP HOLD; do [ -e "$D/$p/ctl/$f" ] && { echo "$p/ctl/$f"; return 0; }; done
+    return 1
 }
 watch() {
     local j n
     while true; do
-        squeue -h -u "$USER" -t R -o '%j %A %N' | awk '$1 == "d1all" || $1 == "d1all_watch" {print $2, $3}' | sort -k2,2 -u |
+        squeue -h -u "$USER" -t R -o '%j %A %N' | awk '$1 == "d1all" || $1 == "d1rest" || $1 == "d1all_watch" {print $2, $3}' | sort -k2,2 -u |
         while read -r j n; do                                     # one job per node: kill_long.sh sees all processes there
-            env -i HOME="$HOME" USER="$USER" LOGNAME="$USER" PATH=/usr/bin:/bin LANG=C D1XALL_SCRATCH="$A" \
-                timeout 300 srun --jobid="$j" --overlap -N1 -n1 -c1 --mem=200M bash "$W/kill_long.sh" < /dev/null >> "$A/watch/watch.log" 2>&1
+            env -i HOME="$HOME" USER="$USER" LOGNAME="$USER" PATH=/usr/bin:/bin LANG=C \
+                timeout 300 srun --jobid="$j" --overlap -N1 -n1 -c1 --mem=200M bash "$W/kill_long.sh" < /dev/null >> "$D/tfa/watch/watch.log" 2>&1
         done
         sleep 1800
     done
 }
 why=$(quit) && { log "WATCH END $why"; exit 0; }
 [ -z "$(squeue -h -u "$USER" -n d1all_watch -t PD,R -o %A | grep -vx "$ID")" ] || { log "WATCH END another watch job is in the queue"; exit 0; }
-[ -e "$A/ctl/bad_nodes/$(hostname -s)" ] && { log "WATCH END this node gave errors, moved to $(sub)"; exit 0; }
+[ -e "$D/tfa/ctl/bad_nodes/$(hostname -s)" ] || [ -e "$D/tfr/ctl/bad_nodes/$(hostname -s)" ] && { log "WATCH END this node gave errors, moved to $(sub)"; exit 0; }
 nxt=$(sub --dependency=afterany:"$ID") || nxt=""
-mkdir -p "$A/watch"
-log "watch job $ID on $(hostname -s), successor ${nxt:-not submitted}"
+p=$(phase); mkdir -p "$D/tfa/watch"
+log "watch job $ID on $(hostname -s) works on $p, successor ${nxt:-not submitted}"
 watch & wp=$!
-CAP=0 bash "$WT/analysis/d1x/tfa/jobs/work.slurm"; rc=$?
+CAP=0 bash "$WT/analysis/d1x/$p/jobs/work.slurm"; rc=$?
 kill "$wp" 2> /dev/null
-log "worker part ended, rc $rc, after $((($(date +%s) - T0) / 60)) min"
+log "worker part ($p) ended, rc $rc, after $((($(date +%s) - T0) / 60)) min"
 if why=$(quit); then
     [ -n "$nxt" ] && scancel "$nxt"; log "WATCH END $why, successor ${nxt:-none} cancelled"
 elif [ $(($(date +%s) - T0)) -lt 3600 ] && [ -n "$nxt" ]; then
