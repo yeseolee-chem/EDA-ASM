@@ -18,7 +18,7 @@ L=analysis/d1x/tfr/results/rows_rest.csv.gz
 [ -s "$L" ] || die "$L is missing: the D1XREST prep job has not run"
 want=$(grep -o '"rows_sha256": "[0-9a-f]*"' analysis/d1x/tfr/rules_rest.json | cut -d'"' -f4)
 [ "$(zcat "$L" | sha256sum | cut -d' ' -f1)" = "$want" ] || die "$L is not the registered list"
-rm -rf "$OUT/stage" "$OUT/test" "$OUT/d1xb.zip"; mkdir -p "$S/payload"     # an earlier zip and test folder go first (quota)
+chmod -R u+w "$OUT/stage" "$OUT/test" 2> /dev/null; rm -rf "$OUT/stage" "$OUT/test" "$OUT/d1xb.zip"; mkdir -p "$S/payload"     # an earlier zip and test folder go first (quota)
 pack() {    # gzip (compute nodes have no pigz); the three big parts run side by side
     local n=$1; shift; say "pack $n"; tar -cf - "$@" | gzip -6 > "$S/payload/$n.tar.gz"
     local r=("${PIPESTATUS[@]}"); [ "${r[0]}" = 0 ] && [ "${r[1]}" = 0 ] && say "packed $n" || { echo "FAILED pack $n: tar ${r[0]}, gzip ${r[1]}"; return 1; }

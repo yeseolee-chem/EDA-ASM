@@ -26,6 +26,7 @@ if ! done_ unpacked; then
         say "unpack $(basename "$f")"
         if command -v pigz > /dev/null; then pigz -dc -p "$NC" "$f"; else gzip -dc "$f"; fi | tar -xf - -C "$ROOT" || die "unpack $f"
     done
+    find "$H" "$T" -type d ! -perm -u+w -exec chmod u+w {} + && echo "folders made writable for the owner (some came read-only)"
     mark unpacked
 fi
 
