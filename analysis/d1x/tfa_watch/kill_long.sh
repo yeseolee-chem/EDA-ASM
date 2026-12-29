@@ -1,15 +1,15 @@
 #!/bin/bash
 # analysis/d1x/tfa_watch/kill_long.sh - W-1 (README.md). Runs on one node, inside a d1all or d1rest job (srun --overlap).
-# A reaction of a D1XALL or D1XREST block (the g2_deploy.py "one" process that "pool" started, --out tfa/bNN/run or
+# A reaction of a D1XALL or D1XREST block (the "one" process that "pool" of g2_deploy.py or ez_build.py started, --out tfa/bNN/run or
 # tfr/bNN/run) that has run LIMIT_H hours or more gets the marker .fail_timeout in g2lf_final/<rxn_id> and is ended with all its children: the
 # pool then reads it as failed and never starts it again. From WARN_H hours on a reaction is only written to the log.
 set -u
 D=/gpfs/tmp_cpu2/yeseo1ee/d1x; LIMIT_H=${LIMIT_H:-8}; WARN_H=${WARN_H:-4}
 host=$(hostname -s); now=$(date '+%F %T')
 kids() { local c; for c in $(pgrep -P "$1"); do echo "$c"; kids "$c"; done; }
-for pid in $(pgrep -u "$USER" -f 'analysis/deploy/g2_deploy.py one '); do
+for pid in $(pgrep -u "$USER" -f 'analysis/(deploy/g2_deploy|d1x/ez/ez_build)\.py one '); do
     ppid=$(ps -o ppid= -p "$pid" | tr -d ' ')
-    [ -n "$ppid" ] && tr '\0' ' ' < "/proc/$ppid/cmdline" 2>/dev/null | grep -q 'g2_deploy.py pool ' || continue   # its children share the command line
+    [ -n "$ppid" ] && tr '\0' ' ' < "/proc/$ppid/cmdline" 2>/dev/null | grep -Eq '(g2_deploy|ez_build)\.py pool ' || continue   # its children share the command line
     read -r -a arg < <(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
     T=""; root=""
     for ((i = 0; i < ${#arg[@]}; i++)); do
@@ -29,6 +29,6 @@ for pid in $(pgrep -u "$USER" -f 'analysis/deploy/g2_deploy.py one '); do
     all="$pid $(kids "$pid" | tr '\n' ' ')"
     kill -TERM $all 2> /dev/null; sleep 15; kill -KILL $all 2> /dev/null
     [ -e "$fin/.done" ] && { rm -f "$fin/.fail_timeout"; echo "$now $host $T finished just now, marker taken back"; continue; }
-    [ -d "$tmp/d1dep_$pid" ] && rm -rf "$tmp/d1dep_$pid"                       # its node-local work folder (g2_deploy cmd_one)
+    rm -rf "$tmp/d1dep_$pid" "$tmp/d1ez_$pid"                                  # its node-local work folder (cmd_one of g2_deploy, ez_build)
     echo "$now $host ended $T $rid after $h h, processes $all"
 done

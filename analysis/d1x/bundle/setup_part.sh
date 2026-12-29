@@ -29,9 +29,12 @@ else
     done
     echo "$K" > "$D/PART"
 fi
-x=$( (echo n116; ls "$D/tfa/ctl/bad_nodes" "$D/tfr/ctl/bad_nodes" 2> /dev/null | grep -v ':$') | grep . | sort -u | paste -sd,)
+for f in "$D"/tfa/ctl/STOP "$D"/tfr/ctl/STOP "$D"/tfa/ctl/HOLD "$D"/tfr/ctl/HOLD; do      # a start again: the file that stopped it goes first
+    [ ! -e "$f" ] || die "$f is still there: $(cat "$f") | find the reason, remove the file, then submit again"
+done
 if [ -z "$(squeue -h -u "$USER" -n d1all_watch -t PD,R -o %A)" ]; then
-    out=$(env -i HOME="$HOME" USER="$USER" LOGNAME="$USER" PATH=/usr/bin:/bin LANG=C WT="$WT" sbatch --parsable -p cpu1,cpu2 --exclude="$x" \
+    rm -f "$D"/tfa/ctl/bad_nodes/* "$D"/tfr/ctl/bad_nodes/*                                # and the marks of bad nodes start from zero
+    out=$(env -i HOME="$HOME" USER="$USER" LOGNAME="$USER" PATH=/usr/bin:/bin LANG=C WT="$WT" sbatch --parsable -p cpu1,cpu2 --exclude=n116 \
           "$WT/analysis/d1x/tfa_watch/watch.slurm" 2>&1) || die "watch worker not submitted: $out"
     echo "watch worker $out submitted: it submits the 9 workers and works as the tenth"
 else
