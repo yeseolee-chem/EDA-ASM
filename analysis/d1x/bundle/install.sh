@@ -64,7 +64,7 @@ EOF
     if ! scontrol show node n116 > /dev/null 2>&1; then              # the workers leave out n116 of UBAI; take a node that exists
         x=$(sinfo -h -N -p cpu1,cpu2 -o %N | sort -u | tail -1)
         [ -n "$x" ] || die "no node in cpu1, cpu2"
-        sed -i "s/\bn116\b/$x/g" "$WT/analysis/d1x/tfa/jobs/work.slurm" "$WT/analysis/d1x/tfr/jobs/work.slurm" "$WT/analysis/d1x/tfa_watch/watch.slurm" "$ROOT/setup_part.sh"
+        sed -i "s/\bn116\b/$x/g" "$WT/analysis/d1x/tfa/jobs/work.slurm" "$WT/analysis/d1x/tfr/jobs/work.slurm" "$WT/analysis/d1x/tfa_watch/watch.slurm" "$WT/analysis/d1x/tfa_watch/lib.sh" "$ROOT/setup_part.sh"
         echo "n116 does not exist here: $x is left out instead"
     fi
     mark site
