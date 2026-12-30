@@ -18,6 +18,7 @@ pieces() (  # chunks, token stages and final of $1 that a worker holds or could 
     source /home1/yeseo1ee/miniconda3/etc/profile.d/conda.sh; conda activate reactot || exit 1
     cd "$WT" && if [ "$1" = tfa ]; then python analysis/d1x/tfa/all_run.py open; else D1XALL_SCRATCH=$D/tfr python analysis/d1x/tfr/rest_run.py open; fi | tail -1
 )
+part() { [ "$1" -gt 48 ] && echo cpu2 || echo cpu1,cpu2; }      # a cpu1 node has 48 cores; a larger job that names both partitions never starts (BadConstraints)
 excl() { { echo n116; ls "$D/tfa/ctl/bad_nodes" 2> /dev/null; ls "$D/tfr/ctl/bad_nodes" 2> /dev/null; } | sort -u | paste -sd,; }
 box() {     # W-4: one copy per job, on the node, of the programs that a reaction uses (python, autodE, xtb, OpenMPI: 1.1 GB). bwrap shows it to the
             # workers at the usual path, so nothing registered changes. From the shared storage every python child process waited for the file
@@ -95,7 +96,7 @@ fill() {    # keep W_RUN worker jobs of $1 in the queue, no more than there is w
         n=$(squeue -h -u "$USER" -n "$name" -o %A) && all=$(squeue -h -u "$USER" -r -o %A) || { log "fill: squeue failed"; return; }
         n=$(($(wc -w <<< "$n") - gone)); all=$(wc -w <<< "$all")
         [ "$n" -lt "$want" ] && [ "$all" -lt 19 ] || return
-        out=$(clean sbatch --parsable -p cpu1,cpu2 -J "$name" -o "$D/$p/logs/%x_%j.out" --cpus-per-task="$nc" --mem="$((nc * 4))G" \
+        out=$(clean sbatch --parsable -p "$(part "$nc")" -J "$name" -o "$D/$p/logs/%x_%j.out" --cpus-per-task="$nc" --mem="$((nc * 4))G" \
               --exclude="$(excl)" "$W/worker.slurm" "$p" 2>&1) || { log "fill: not submitted: $out"; return; }
         log "fill: $name job $out submitted ($((n + 1)) of $want, $nc cores)"
     done

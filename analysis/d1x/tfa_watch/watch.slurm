@@ -14,7 +14,7 @@ WT=${WT:-/gpfs/home1/yeseo1ee/projects/eda-asm-prediction-d1x}; export WT
 source "$WT/analysis/d1x/tfa_watch/lib.sh" || exit 3
 sub() {
     local p nc; p=$(phase); [ "$p" = tfr ] || p=tfa; nc=$(num "$p/ctl/JOB_CORES" 48)
-    clean sbatch --parsable -p cpu1,cpu2 --cpus-per-task="$nc" --mem="$((nc * 4))G" --exclude="$(excl)" "$@" "$W/watch.slurm"
+    clean sbatch --parsable -p "$(part "$nc")" --cpus-per-task="$nc" --mem="$((nc * 4))G" --exclude="$(excl)" "$@" "$W/watch.slurm"
 }
 waiting() { squeue -h -u "$USER" -n d1all_watch -t PD -o %A | head -1; }
 next_watch() {  # one watch job waits for the end of this one; asked for again every 30 min, so one failed sbatch does not end the chain
