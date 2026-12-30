@@ -24,18 +24,21 @@ lane() {    # for lanes(): start worker $1 on calculation $2, no new chunk after
     pid[$1]=$!; of[$1]=$2
 }
 drop() {    # $1 = log, $2 = calculation of a worker that broke off: its piece is free at once, not only when this job has left the queue
-    local q=$D/$2/queue t c
-    t=$(grep -E '^== next: (chunk|tokens) ' "$1" | tail -1 | awk '{print $3 "-" $4}'); [ -n "$t" ] && [ ! -e "$q/done/$t" ] || return 0
-    c=$(ls -d "$q/claims/$t".g* 2> /dev/null | sort -V | tail -1)
-    [ -n "$c" ] && [ ! -e "$c/back" ] && grep -q "^$ID " "$c/owner" && echo cut > "$c/back" && log "$t of $2 given back"
+    local q=$D/$2/queue l t c own; l=$(grep -E '^== next: (chunk|tokens) ' "$1" | tail -1)
+    t=$(awk '{print $3 "-" $4}' <<< "$l"); [ -n "$l" ] && [ ! -e "$q/done/$t" ] || return 0
+    c=$(ls -d "$q/claims/$t".g* 2> /dev/null | sort -V | tail -1); [ -n "$c" ] && [ ! -e "$c/back" ] || return 0
+    own=$(cat "$c/owner" 2> /dev/null)                        # "<job> <node> <date> <time>", written just before the line in the log;
+    [ "${own%% *}" = "$ID" ] && [[ ! "${own#* * }" > "$(awk '{print $(NF - 1), $NF}' <<< "$l")" ]] || return 0      # later = another worker of this job
+    echo cut > "$c/back"; log "$t of $2 given back"
 }
 lanes() {   # W-3: registered workers of $1 side by side, one for every LANE cores of this job. Each is told 24 cores, as registered: 6
             # reactions at a time x 4 threads, of which about 13 cores are busy. Back when none works any more. A worker that ended while others
-            # still work is started again after an hour with the calculation that comes now (error on the node, D1XALL given out, HOLD taken
-            # away); after its second error not again, because 3 errors in one chunk are a STOP.
-    local p=$1 n=$((SLURM_CPUS_PER_TASK / LANE)) i rc f on now works pid=() of=() next=() bad=()
+            # still work is started again: at once when D1XALL has given out its last chunk (it goes on with D1XREST), else after an hour (HOLD
+            # taken away, error on this node). After an error only one an hour, and none any more when one of these ends with an error too: the
+            # fault of the node lasts, and 3 errors in one chunk are a STOP of everything.
+    local p=$1 n=$((SLURM_CPUS_PER_TASK / LANE)) i rc f on now works err=0 at=0 pid=() of=() next=() again=()
     [ "$n" -ge 1 ] || n=1
-    for ((i = 1; i <= n; i++)); do bad[i]=0; lane "$i" "$p" 42; done
+    for ((i = 1; i <= n; i++)); do again[i]=0; lane "$i" "$p" 42; done
     log "$n workers of $p side by side on $SLURM_CPUS_PER_TASK cores, logs $D/$p/logs/${SLURM_JOB_NAME}_${ID}_1..$n.out"
     while true; do
         on=0; works=" $(jobs -rp | tr '\n' ' ') "; now=$(date +%s)
@@ -44,16 +47,19 @@ lanes() {   # W-3: registered workers of $1 side by side, one for every LANE cor
             [[ $works == *" ${pid[i]} "* ]] && { on=$((on + 1)); continue; }
             wait "${pid[i]}"; rc=$?; pid[i]=0; next[i]=$((now + ${AGAIN:-3600})); f=$D/${of[i]}/logs/${SLURM_JOB_NAME}_${ID}_$i.out
             log "worker $i of ${of[i]} ended, rc $rc, after $(((now - T0) / 60)) min: $(tail -1 "$f" | cut -c1-100)"
-            if [ $rc -ne 0 ] || tail -3 "$f" | grep -q 'this node gives errors'; then bad[i]=$((bad[i] + 1)); fi
+            if [ $rc -ne 0 ] || tail -3 "$f" | grep -q 'this node gives errors'; then
+                at=${next[i]}; [ "${again[i]}" = 0 ] && [ "$err" != stay ] && err=1 || err=stay
+            elif [ "$(phase)" != "${of[i]}" ]; then next[i]=0; fi
             [ $rc -eq 0 ] || drop "$f" "${of[i]}"
         done
         [ $on -gt 0 ] || return 0
         for ((i = 1; i <= n; i++)); do
-            [ "${pid[i]}" = 0 ] && [ "${bad[i]}" -lt 2 ] && [ "$now" -ge "${next[i]}" ] && [ $((now - T0)) -lt 108000 ] || continue
+            [ "${pid[i]}" = 0 ] && [ "$err" != stay ] && [ "$now" -ge "${next[i]}" ] && [ "$now" -ge "$at" ] && [ $((now - T0)) -lt 86400 ] || continue
             next[i]=$((now + ${AGAIN:-3600})); p=$(phase)
             [ "$p" != none ] && [ ! -e "$D/$p/ctl/STOP" ] && [ ! -e "$D/$p/ctl/HOLD" ] || continue
             awk '/^MemAvailable/ {exit $2 < 100 * 1048576}' /proc/meminfo || { log "worker $i not started again: less than 100 GB of memory free"; continue; }
-            lane "$i" "$p" $((36 - (now - T0) / 3600)); log "worker $i started again on $p"     # its own clock starts anew: 36 h of this job, not 42
+            lane "$i" "$p" $((30 - (now - T0) / 3600)); again[i]=1; log "worker $i started again on $p"      # its clock starts anew: 30 h of this
+            [ "$err" = 0 ] || at=${next[i]}                                                                 # job, so that a slow chunk ends in time
         done
         sleep "${POLL:-60}"
     done
