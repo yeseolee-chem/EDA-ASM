@@ -1,4 +1,4 @@
-# analysis/d1x/tfa_watch/lib.sh - functions of watch.slurm and worker.slurm (README.md W-1 to W-3). Needs WT.
+# analysis/d1x/tfa_watch/lib.sh - functions of watch.slurm and worker.slurm (README.md W-1 to W-4). Needs WT.
 # p = tfa (D1XALL) or tfr (D1XREST); control files in $D/<p>/ctl: W_RUN = number of worker jobs, JOB_CORES = cores per job (default 48), HOLD, STOP.
 D=/gpfs/tmp_cpu2/yeseo1ee/d1x; W=$WT/analysis/d1x/tfa_watch; ID=${SLURM_JOB_ID:?}; T0=$(date +%s)
 LANE=12                                                       # cores for one registered worker, see lanes()
@@ -19,8 +19,26 @@ pieces() (  # chunks, token stages and final of $1 that a worker holds or could 
     cd "$WT" && if [ "$1" = tfa ]; then python analysis/d1x/tfa/all_run.py open; else D1XALL_SCRATCH=$D/tfr python analysis/d1x/tfr/rest_run.py open; fi | tail -1
 )
 excl() { { echo n116; ls "$D/tfa/ctl/bad_nodes" 2> /dev/null; ls "$D/tfr/ctl/bad_nodes" 2> /dev/null; } | sort -u | paste -sd,; }
+box() {     # W-4: one copy per job, on the node, of the programs that a reaction uses (python, autodE, xtb, OpenMPI: 1.1 GB). bwrap shows it to the
+            # workers at the usual path, so nothing registered changes. From the shared storage every python child process waited for the file
+            # system. BOX stays empty (= shared storage, as before) with ctl/NO_COPY, or when the copy cannot be made or differs.
+    local e=${ENV_SRC:-/gpfs/tmp_cpu2/yeseo1ee/d1/home01/d1_env} parts="venv python-3.9.5 autodE src xtb-6.7.1 openmpi-4.1.8f" d q t=$SECONDS
+    BOX=(); local at=${COPY_DIR:-/tmp}; COPY=$at/d1env_$ID
+    if q=$(squeue -h -u "$USER" -o %A) && grep -qx "$ID" <<< "$q"; then      # copies that a killed job left on this node
+        for d in "$at"/d1env_*; do [ -O "$d" ] && [ "$d" != "$COPY" ] && ! grep -qx "${d##*_}" <<< "$q" && rm -rf "$d"; done
+    fi
+    [ ! -e "$D/tfa/ctl/NO_COPY" ] && command -v bwrap > /dev/null && awk '/^MemAvailable/ {exit $2 < 50 * 1048576}' /proc/meminfo \
+        || { log "programs from the shared storage (NO_COPY, no bwrap or less than 50 GB of memory free)"; return 0; }
+    trap 'rm -rf "$COPY"' EXIT; rm -rf "$COPY"; mkdir -m 700 "$COPY"
+    (for d in $parts; do cp -a "$e/$d" "$COPY/" & done; wait) 2> /dev/null
+    same() { (cd "$1" && find $parts \( -type f -printf '%s %m %p\n' \) -o \( -type l -printf '%l %p\n' \) | sort | sha256sum) 2>&1; }
+    if [ "$(same "$e")" = "$(same "$COPY")" ] && BOX=(bwrap --dev-bind / /) && for d in $parts; do BOX+=(--bind "$COPY/$d" "$e/$d"); done \
+        && [ "$("${BOX[@]}" stat -c %d "$e/venv" 2> /dev/null)" = "$(stat -c %d "$COPY")" ]; then
+        log "programs from the copy $COPY, made in $((SECONDS - t)) s"
+    else BOX=(); rm -rf "$COPY"; log "programs from the shared storage: the copy failed"; fi
+}
 lane() {    # for lanes(): start worker $1 on calculation $2, no new chunk after $3 hours. CAP=0: it submits no other worker
-    CAP=0 SLURM_CPUS_PER_TASK=24 LAST=$3 bash "$WT/analysis/d1x/$2/jobs/work.slurm" >> "$D/$2/logs/${SLURM_JOB_NAME}_${ID}_$1.out" 2>&1 &
+    CAP=0 SLURM_CPUS_PER_TASK=24 LAST=$3 "${BOX[@]}" bash "$WT/analysis/d1x/$2/jobs/work.slurm" >> "$D/$2/logs/${SLURM_JOB_NAME}_${ID}_$1.out" 2>&1 &
     pid[$1]=$!; of[$1]=$2
 }
 drop() {    # $1 = log, $2 = calculation of a worker that broke off: its piece is free at once, not only when this job has left the queue
@@ -37,7 +55,7 @@ lanes() {   # W-3: registered workers of $1 side by side, one for every LANE cor
             # taken away, error on this node). After an error only one an hour, and none any more when one of these ends with an error too: the
             # fault of the node lasts, and 3 errors in one chunk are a STOP of everything.
     local p=$1 n=$((SLURM_CPUS_PER_TASK / LANE)) i rc f on now works err=0 at=0 pid=() of=() next=() again=()
-    [ "$n" -ge 1 ] || n=1
+    [ "$n" -ge 1 ] || n=1; box
     for ((i = 1; i <= n; i++)); do again[i]=0; lane "$i" "$p" 42; done
     log "$n workers of $p side by side on $SLURM_CPUS_PER_TASK cores, logs $D/$p/logs/${SLURM_JOB_NAME}_${ID}_1..$n.out"
     while true; do
@@ -52,7 +70,7 @@ lanes() {   # W-3: registered workers of $1 side by side, one for every LANE cor
             elif [ "$(phase)" != "${of[i]}" ]; then next[i]=0; fi
             [ $rc -eq 0 ] || drop "$f" "${of[i]}"
         done
-        [ $on -gt 0 ] || return 0
+        [ $on -gt 0 ] || { [ "${#BOX[@]}" = 0 ] || rm -rf "$COPY"; return 0; }
         for ((i = 1; i <= n; i++)); do
             [ "${pid[i]}" = 0 ] && [ "$err" != stay ] && [ "$now" -ge "${next[i]}" ] && [ "$now" -ge "$at" ] && [ $((now - T0)) -lt 86400 ] || continue
             next[i]=$((now + ${AGAIN:-3600})); p=$(phase)
